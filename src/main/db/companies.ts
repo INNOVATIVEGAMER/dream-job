@@ -115,6 +115,13 @@ export class Companies {
     // Someone with a position at both keeps the one at the company merged into.
     this.db.prepare('UPDATE OR IGNORE positions SET company_id = ? WHERE company_id = ?').run(intoId, fromId)
     this.db.prepare('DELETE FROM positions WHERE company_id = ?').run(fromId)
+    // What a funding hunt kept moves too. Where both have it, the company merged into keeps its own.
+    this.db.prepare('UPDATE OR IGNORE funded SET company_id = ? WHERE company_id = ?').run(intoId, fromId)
+    this.db.prepare('UPDATE OR IGNORE funded_people SET company_id = ? WHERE company_id = ?').run(intoId, fromId)
+    this.db.prepare('UPDATE funded_messages SET company_id = ? WHERE company_id = ? AND person_id IN (SELECT id FROM funded_people WHERE company_id = ?)').run(intoId, fromId, intoId)
+    this.db.prepare('DELETE FROM funded_messages WHERE company_id = ?').run(fromId)
+    this.db.prepare('DELETE FROM funded_people WHERE company_id = ?').run(fromId)
+    this.db.prepare('DELETE FROM funded WHERE company_id = ?').run(fromId)
     this.db.prepare('DELETE FROM companies WHERE id = ?').run(fromId)
   }
 

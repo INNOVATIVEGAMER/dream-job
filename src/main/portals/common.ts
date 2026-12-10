@@ -83,7 +83,9 @@ export function portalTool<S extends Shape>(
       ctx.log('warn', `${info.label} is off in Settings: handed to you`)
       await ctx.chrome.bringToFront()
       const reply = await ctx.ask({ kind: 'tool-off', portal, tool: info.label, steps: handover.steps(input) })
-      if (reply.kind !== 'resume') return refuse('The user stopped the run. Finish now without doing anything more.')
+      if (reply.kind === 'cancel') return refuse('The user stopped the run. Finish now without doing anything more.')
+      // The card answers "I did it" or "I didn't".
+      if (!(reply.kind === 'resume' || (reply.kind === 'choose' && reply.option === 'done'))) return refuse(`The user did not do it: ${info.label}. Go on without it.`)
       ctx.log('step', `You did it: ${info.label}`)
       return handover.afterUser(input)
     }),

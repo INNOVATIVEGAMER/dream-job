@@ -6,6 +6,7 @@ import type { BrowserWindow } from 'electron'
 import { z } from 'zod'
 
 import type { Channel, JobDetail, RunDetail } from '../shared/api'
+import { isEmail } from '../shared/funded'
 import { cleanLink } from '../shared/links'
 import { OUTREACH_STATES, SIGN_IN_SITES, SIGN_IN_URLS, STAGES, STATUSES, WORK_MODES } from '../shared/types'
 import type { AppStatus, DataTopic, ResumeInfo } from '../shared/types'
@@ -20,7 +21,7 @@ import type { Store } from './db/store'
 import type { Flows } from './flows'
 import { importResume } from './flows/resume'
 import type { RunEngine } from './runs/engine'
-import { CardAnswerSchema, CompanyEdit, CompanyQuery, ConnectOptions, HuntOptions, id, JobEdit, NewJob, ReferralOptions, RunQuery, short } from './schemas'
+import { CardAnswerSchema, CompanyEdit, CompanyQuery, ConnectOptions, FundedQuery, FundingHuntOptions, HuntOptions, id, JobEdit, MessageEdit, NewJob, ReferralOptions, RunQuery, short } from './schemas'
 
 export type IpcDeps = {
   store: Store
@@ -140,6 +141,38 @@ export function registerIpc(deps: IpcDeps): void {
       deps.sendData(['jobs', 'people'])
     },
 
+    'funded:list': query => {
+      const wanted = FundedQuery.parse(query)
+      return {
+        rows: store.funded.list(wanted),
+        messages: wanted.stage === 'sent' || wanted.stage === 'replied' ? store.funded.out({ ...wanted, stage: wanted.stage }) : [],
+        counts: store.funded.counts(),
+      }
+    },
+    'funded:setStage': (companyIds, stage, why) => {
+      const to = z.enum(['shortlisted', 'closed', 'ruled-out']).parse(stage)
+      const reason = short(300).parse(why ?? '')
+      store.transaction(() => {
+        for (const companyId of z.array(id).min(1, 'Pick at least one startup.').parse(companyIds)) store.funded.setStage(companyId, to, reason)
+      })
+      deps.sendData(['funded'])
+    },
+    'funded:setStarred': (companyIds, starred) => {
+      store.funded.setStarred(z.array(id).max(5000).parse(companyIds), z.boolean().parse(starred))
+      deps.sendData(['funded'])
+    },
+    'funded:review': () => store.funded.review(),
+    'funded:editMessage': (messageId, change) => {
+      const edit = MessageEdit.parse(change)
+      if (edit.to !== undefined && edit.to && !isEmail(edit.to)) throw new Error('That is not an email address.')
+      store.funded.editMessage(id.parse(messageId), edit)
+      deps.sendData(['funded'])
+    },
+    'funded:decide': (messageId, state) => {
+      store.transaction(() => store.funded.decide(id.parse(messageId), z.enum(['draft', 'approved', 'skipped']).parse(state)))
+      deps.sendData(['funded'])
+    },
+
     'runs:page': query => store.runs.page(RunQuery.parse(query)),
     'runs:get': (runId): RunDetail | null => {
       const summary = store.runs.get(id.parse(runId))
@@ -154,6 +187,8 @@ export function registerIpc(deps: IpcDeps): void {
     },
     'runs:jobs': runId => store.jobs.byRun(id.parse(runId)),
     'runs:discarded': runId => store.jobs.discardedByRun(id.parse(runId)),
+    'runs:funded': runId => store.funded.byRun(id.parse(runId)),
+    'runs:sent': runId => store.funded.sentByRun(id.parse(runId)),
 
     'flows:hunt': options => deps.flows.hunt(HuntOptions.parse(options)),
     'flows:apply': jobIds => deps.flows.apply(z.array(id).min(1, 'Pick at least one job.').parse(jobIds)),
@@ -163,6 +198,10 @@ export function registerIpc(deps: IpcDeps): void {
     'flows:referral': options => deps.flows.referral(ReferralOptions.parse(options)),
     'flows:checkAccepted': () => deps.flows.checkAccepted(),
     'flows:email': options => deps.flows.email(z.object({ count: z.number().int().optional() }).parse(options ?? {})),
+    'flows:fundingHunt': options => deps.flows.fundingHunt(FundingHuntOptions.parse(options)),
+    'flows:outreach': companyIds => deps.flows.outreach(z.array(id).min(1, 'Pick at least one startup.').parse(companyIds)),
+    'flows:sendApproved': () => deps.flows.sendApproved(),
+    'flows:rewrite': (messageId, note) => deps.flows.rewrite(id.parse(messageId), short(1000).parse(note ?? '')),
 
     'email:detail': runId => store.emailDetail(id.parse(runId)),
     'email:undo': activityId => {
@@ -196,6 +235,10 @@ export function registerIpc(deps: IpcDeps): void {
     },
     'settings:setEmail': value => {
       store.settings.setEmail(value)
+      deps.sendData(['settings'])
+    },
+    'settings:setFunded': value => {
+      store.settings.setFunded(value)
       deps.sendData(['settings'])
     },
     'settings:setModel': async value => {

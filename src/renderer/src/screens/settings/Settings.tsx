@@ -82,10 +82,11 @@ import {
   TableRow,
   Textarea,
 } from '../../ui/nx'
+import { FundedSection } from './FundedSection'
 import { PreferencesForm } from './PreferencesForm'
 import { linkRows, ProjectsList, RolesList } from './ProfileParts'
 
-type Key = 'profile' | 'resume' | 'answers' | 'preferences' | 'message' | 'accounts' | Portal | 'gmail'
+type Key = 'profile' | 'resume' | 'answers' | 'preferences' | 'message' | 'funded' | 'accounts' | Portal | 'gmail'
 
 const NAV: { group: string; items: { key: Key; label: string; to: string }[] }[] = [
   {
@@ -101,6 +102,7 @@ const NAV: { group: string; items: { key: Key; label: string; to: string }[] }[]
     items: [
       { key: 'preferences', label: 'Preferences', to: '/settings/preferences' },
       { key: 'message', label: 'Referral message', to: '/settings/message' },
+      { key: 'funded', label: 'Funded outreach', to: '/settings/funded' },
     ],
   },
   {
@@ -910,6 +912,8 @@ function Section({ active, settings }: { active: Key; settings: SettingsValue })
       return <AnswersSection />
     case 'message':
       return <MessageSection settings={settings} />
+    case 'funded':
+      return <FundedSection settings={settings} />
     case 'accounts':
       return <AccountsSection />
     case 'gmail':

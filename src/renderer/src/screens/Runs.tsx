@@ -56,7 +56,7 @@ function RunPage({ id }: { id: number }): JSX.Element {
   const { summary, events, state } = detail.data
   // A hunt, or a run of several sessions, shows as it ran: the run going now from the live state, a past one from what was saved.
   const shown = live?.id === summary.id ? live : state
-  if (shown && (shown.flow === 'hunt' || shown.lanes.length > 1)) {
+  if (shown && (shown.flow === 'hunt' || shown.flow === 'funding' || shown.flow === 'send' || shown.lanes.length > 1)) {
     return (
       <Page
         title={summary.title}

@@ -59,6 +59,12 @@ It finds who you know, connects with who you don't, then asks in your own words.
 
 Blank connection requests to up to 10 new people per company, never with a note. Once they accept, your saved referral message goes word for word to the people you pick. No ask goes out for a job more than a year past your experience, or where a recruiting firm doesn't name who is hiring.
 
+## Funded startups. Before the job is posted.
+
+It reads new YC batches and funding news, keeps the startups that could hire you, and writes to the people who run them.
+
+Any startup that builds its own software is kept, whatever its field, because all of them need a product built. Say what kinds of company are closest to your work and which you skip: a funding hunt scores each startup 1 to 10 for how close it is, so the closest are written to first. Anything ruled out keeps the line that ruled it out. Star the ones to come back to, and filter by star, amount raised, location and score. For the ones you pick, it finds the founders and whoever leads your department, with an address only when a page shows one, or shows the pattern another address there follows. Every email waits for you: read it, change it, approve it or skip it. Approved emails go from your Gmail a few a day, with your resume. Someone with no address gets a blank LinkedIn request, and the message once they accept. Replies and bounces come in with the email check, which also writes the one follow-up for you to approve.
+
 ## Your tracker, kept current.
 
 A pipeline from Found to Offer, moved on by your Gmail.
@@ -79,12 +85,14 @@ Cmd J opens a chat on any screen. It reads your tracker, changes statuses and no
 
 - No application goes out until you have read its filled form and pressed Submit.
 - Passwords, one-time codes, CAPTCHAs, payment details and IDs: the run stops and hands Chrome to you.
-- Claude never writes to anyone beyond your saved referral message.
+- Claude writes to people in two ways only: your saved referral message, word for word, and emails to people at funded startups, each one read and approved by you first.
+- Sending from Gmail is off until you turn it on. Until then the app fills in each approved email and you press Send.
 
 ## Read this first: the risks
 
 - **LinkedIn and most job boards don't allow automation** in their terms. Using Dream Job breaks them, and they can restrict or close accounts. Bulk connection requests are the most watched.
 - **Everything goes out from your own accounts**, as you.
+- **Cold email from your own Gmail** can land in spam, or get the account limited, when too much goes too fast. The app sends a few a day, a few minutes apart, and only what you approved.
 - **Runs use your Claude plan**, or your API credits if you signed in with a key. A long hunt uses a lot.
 - **No warranty** (Apache 2.0). Not affiliated with any job board, Google or Anthropic.
 

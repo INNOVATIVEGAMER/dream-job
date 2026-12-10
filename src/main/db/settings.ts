@@ -2,6 +2,8 @@ import type { DatabaseSync } from 'node:sqlite'
 
 import { z } from 'zod'
 
+import { DEFAULT_FUNDED, FUNDING_WINDOWS, ROUNDS } from '../../shared/funded'
+import type { FundedSettings } from '../../shared/funded'
 import { CURRENCIES, DEFAULT_MODEL, EMAIL_COUNTS, GMAIL_TOOLS, HUNT_WINDOWS, PAY_PERIODS, PORTAL_TOOLS, PORTALS } from '../../shared/types'
 import type {
   EmailSettings,
@@ -105,6 +107,23 @@ export const EmailSettingsSchema = z.object({
   checkOnOpen: z.boolean(),
 })
 
+export const FundedSettingsSchema = z.object({
+  want: list(30, 80),
+  skip: list(30, 80),
+  rounds: z.array(z.enum(ROUNDS)).max(ROUNDS.length),
+  abroad: z.enum(['remote', 'always', 'never']),
+  minScore: z.number().int().min(1).max(10),
+  window: z.enum(FUNDING_WINDOWS),
+  likely: z.enum(['send', 'linkedin']),
+  noEmail: z.enum(['linkedin', 'skip']),
+  sendFromGmail: z.boolean(),
+  perDay: z.union([z.literal(5), z.literal(10), z.literal(15)]),
+  followUpDays: z.union([z.literal(0), z.literal(5), z.literal(7)]),
+  attachResume: z.boolean(),
+  voice: z.string().max(2_000),
+  signOff: z.string().max(1_000),
+})
+
 /** Gmail on, both read tools on, nothing beyond them, the newest 50, and no check at start-up. */
 export const DEFAULT_EMAIL: EmailSettings = {
   enabled: true,
@@ -180,7 +199,18 @@ export class SettingsStore {
       isSetUp: this.isSetUp(),
       email: this.email(),
       model: this.model(),
+      funded: this.funded(),
     }
+  }
+
+  /** What the funding hunt keeps and how founders are written to, with anything a newer release added at its default. */
+  funded(): FundedSettings {
+    return { ...DEFAULT_FUNDED, ...this.read('funded', FundedSettingsSchema.partial(), DEFAULT_FUNDED) }
+  }
+
+  setFunded(value: unknown): FundedSettings {
+    this.write('funded', FundedSettingsSchema.parse(value))
+    return this.funded()
   }
 
   /** The model runs and new chats use; `default` leaves the choice to Claude Code. */

@@ -6,6 +6,8 @@ import { useRoute } from './lib/router'
 import { CompanyScreen } from './screens/Company'
 import { EmailDone } from './screens/EmailDone'
 import { EmailStart } from './screens/EmailStart'
+import { FundedRoute } from './screens/Funded'
+import { FundingHuntStart } from './screens/FundingHunt'
 import { Home } from './screens/Home'
 import { HuntStart } from './screens/HuntStart'
 import { JobScreen } from './screens/Job'
@@ -28,7 +30,9 @@ function Screen({ route }: { route: string[] }): JSX.Element {
     case 'company':
       return <CompanyScreen id={Number(first)} asking={second === 'ask'} />
     case 'hunt':
-      return <HuntStart />
+      return first === 'funded' ? <FundingHuntStart /> : <HuntStart />
+    case 'funded':
+      return <FundedRoute part={first} />
     case 'email':
       return first ? <EmailDone runId={Number(first)} /> : <EmailStart />
     case 'run':

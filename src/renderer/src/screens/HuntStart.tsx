@@ -13,6 +13,7 @@ import { useAppStatus } from '../lib/status'
 import { attempt, Group, Hidden, Loading, Page, RunStatusBadge, Tip } from '../ui/common'
 import { Segments } from '../ui/fields'
 import { Alert, AlertContent, AlertDescription, AlertIcon, Button, Checkbox, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../ui/nx'
+import { HuntKind } from './FundingHunt'
 
 /** LinkedIn's searches: each target role, remote, and hybrid and on-site in each city. */
 function searchCount(prefs: Preferences): number {
@@ -75,6 +76,7 @@ export function HuntStart(): JSX.Element {
       }
     >
       <div className="nx:max-w-[680px] nx:flex nx:flex-col nx:gap-8">
+        <HuntKind kind="jobs" />
         {problem && (
           <Alert variant="warning" layout="inline">
             <AlertIcon>

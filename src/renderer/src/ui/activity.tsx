@@ -4,10 +4,12 @@ import {
   ArchiveIcon,
   ChatTextIcon,
   CheckCircleIcon,
+  EnvelopeIcon,
   MagnifyingGlassIcon,
   NoteIcon,
   PaperPlaneTiltIcon,
   PencilSimpleIcon,
+  RocketIcon,
   SignInIcon,
   SignOutIcon,
   UserCheckIcon,
@@ -46,6 +48,8 @@ function iconOf(row: Activity): JSX.Element {
       return <NoteIcon size={14} />
     case 'edit':
       return <PencilSimpleIcon size={14} />
+    case 'funded':
+      return row.toState === 'sent' ? <EnvelopeIcon size={14} /> : row.toState === 'replied' ? <ChatTextIcon size={14} /> : <RocketIcon size={14} />
   }
 }
 

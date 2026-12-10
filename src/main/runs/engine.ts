@@ -88,6 +88,8 @@ export type RunContext = {
   halt: (reason: string) => void
   /** Why the run was halted, or null. */
   halted: () => string | null
+  /** The user stopped the run or left this session: a tool that waits before it sends must not send after this. */
+  stopped: () => boolean
   /** The application form the session fills, as the app follows it; null in a session that fills none. */
   form: LiveForm | null
 }
@@ -541,6 +543,7 @@ export class RunEngine {
         this.logRun('warn', `${reason}: no more sessions start.`)
       },
       halted: () => this.haltReason,
+      stopped: () => this.isStopping || lane.leaving,
     }
   }
 

@@ -1,5 +1,6 @@
 import { z } from 'zod'
 
+import { FUNDED_PLACES, FUNDED_STAGES, FUNDING_SOURCES, FUNDING_WINDOWS, RAISED_RANGES, RULE_REASONS } from '../shared/funded'
 import { EMPLOYERS, EXPERIENCE_FITS, HUNT_WINDOWS, PORTALS, SOURCES, STAGES, STATUSES, TRACKER_VIEWS, WORK_MODES } from '../shared/types'
 
 /**
@@ -62,3 +63,14 @@ export const HuntOptions = z.object({ portals: z.array(z.enum(PORTALS)).min(1, '
 // No cap on how many: each run splits the work into sessions and works through them a few at a time.
 export const ConnectOptions = z.object({ companyIds: z.array(id).min(1, 'Pick at least one company.'), perCompany: z.number().int().min(1).max(30) })
 export const ReferralOptions = z.object({ jobId: id, personIds: z.array(id).min(1, 'Pick at least one person.'), resume: z.boolean() })
+export const FundingHuntOptions = z.object({ sources: z.array(z.enum(FUNDING_SOURCES)).min(1, 'Pick at least one source.'), window: z.enum(FUNDING_WINDOWS) })
+export const FundedQuery = z.object({
+  stage: z.enum(FUNDED_STAGES),
+  search: short().default(''),
+  starred: z.boolean().nullable().default(null),
+  minScore: z.number().int().min(1).max(10).nullable().default(null),
+  raised: z.array(z.enum(RAISED_RANGES)).max(RAISED_RANGES.length).default([]),
+  places: z.array(z.enum(FUNDED_PLACES)).max(FUNDED_PLACES.length).default([]),
+  reason: z.enum(RULE_REASONS).nullable().default(null),
+})
+export const MessageEdit = z.object({ to: z.string().trim().max(200).optional(), subject: z.string().max(200).optional(), body: z.string().max(6_000).optional() })

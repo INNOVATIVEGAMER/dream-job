@@ -1,3 +1,5 @@
+import type { FundedDetail, FundedSettings } from './funded'
+
 /**
  * How the app's Chrome window is running: not at all, open for signing in
  * with no control link, or open and controlled by the app.
@@ -97,8 +99,8 @@ export type Stage = (typeof STAGES)[number]
 export const PORTALS = ['linkedin', 'wellfound', 'instahyre', 'jsgurujobs', 'onlyfrontendjobs', 'workatastartup', 'weekday'] as const
 export type Portal = (typeof PORTALS)[number]
 
-/** Where a job came from: one of the portals, or added by you. */
-export const SOURCES = [...PORTALS, 'manual'] as const
+/** Where a job came from: one of the portals, a funding hunt that read a startup's careers page, or added by you. */
+export const SOURCES = [...PORTALS, 'funded', 'manual'] as const
 export type Source = (typeof SOURCES)[number]
 
 export const isSource = (value: string): value is Source => (SOURCES as readonly string[]).includes(value)
@@ -116,7 +118,7 @@ export const PORTAL_NAMES: Record<Portal, string> = {
   weekday: 'Weekday',
 }
 
-export const SOURCE_NAMES: Record<Source, string> = { ...PORTAL_NAMES, manual: 'Added by you' }
+export const SOURCE_NAMES: Record<Source, string> = { ...PORTAL_NAMES, funded: 'A funding hunt', manual: 'Added by you' }
 
 /**
  * The sites the user signs in to in the app's Chrome: Google, for "Continue
@@ -363,7 +365,8 @@ export type CompanyPerson = Person & {
   asked: { outreachId: number; jobId: number; role: string; state: OutreachState; sent: string }[]
 }
 
-export type CompanyDetail = { company: Company; jobs: JobRow[]; people: CompanyPerson[]; activity: Activity[] }
+/** One company's page. `funded` is its round, fit and the people written to, when a funding hunt found it. */
+export type CompanyDetail = { company: Company; jobs: JobRow[]; people: CompanyPerson[]; activity: Activity[]; funded: FundedDetail | null }
 
 export type NeverShowCompany = { id: number; company: string; why: string; added: string }
 
@@ -415,7 +418,7 @@ export type JobOutreach = Outreach & { name: string; headline: string; profileUr
 /* Activity: what happened, and what caused it                         */
 /* ------------------------------------------------------------------ */
 
-export const ACTIVITY_KINDS = ['status', 'request-sent', 'connected', 'outreach', 'joined', 'left', 'note', 'edit'] as const
+export const ACTIVITY_KINDS = ['status', 'request-sent', 'connected', 'outreach', 'joined', 'left', 'note', 'edit', 'funded'] as const
 export type ActivityKind = (typeof ACTIVITY_KINDS)[number]
 
 /** One thing that happened to a job, a person or an outreach, with the run or email that caused it. */
@@ -552,6 +555,8 @@ export type Settings = {
   email: EmailSettings
   /** The model runs and new chats use: a value from Claude Code's list, or `default`. */
   model: string
+  /** What the funding hunt keeps, and how founders are written to. */
+  funded: FundedSettings
 }
 
 /* ------------------------------------------------------------------ */
@@ -662,7 +667,7 @@ export type SiteState = { site: string; state: 'signed-in' | 'signed-out' | 'unk
 /* Runs                                                                */
 /* ------------------------------------------------------------------ */
 
-export const FLOWS = ['hunt', 'apply', 'check', 'connect', 'referral', 'email'] as const
+export const FLOWS = ['hunt', 'apply', 'check', 'connect', 'referral', 'email', 'funding', 'outreach', 'send'] as const
 export type Flow = (typeof FLOWS)[number]
 
 export const FLOW_NAMES: Record<Flow, string> = {
@@ -672,6 +677,9 @@ export const FLOW_NAMES: Record<Flow, string> = {
   connect: 'Connection requests',
   referral: 'Referral messages',
   email: 'Email check',
+  funding: 'Funding hunt',
+  outreach: 'People and emails',
+  send: 'Send emails',
 }
 
 export type RunStatus = 'running' | 'waiting' | 'done' | 'failed' | 'stopped'
@@ -913,7 +921,7 @@ export type RunState = {
 
 export type NeedsYou = {
   id: string
-  icon: 'sign-in' | 'users' | 'chat' | 'hand' | 'warning'
+  icon: 'sign-in' | 'users' | 'chat' | 'hand' | 'warning' | 'envelope'
   title: string
   body: string
   action: { label: string; to: string }
@@ -923,6 +931,8 @@ export type HomeSummary = {
   counts: Record<string, number>
   /** Companies in the tracker. */
   companyCount: number
+  /** Startups in the Funded pipeline, from shortlisted to replied. */
+  fundedCount: number
   foundCount: number
   needsYou: NeedsYou[]
   recentRuns: RunSummary[]
@@ -953,7 +963,7 @@ export type ResumeImport = {
 }
 
 /** The kinds of data a screen shows; main says which changed so screens reload. */
-export type DataTopic = 'jobs' | 'people' | 'runs' | 'settings' | 'answers' | 'sites' | 'email'
+export type DataTopic = 'jobs' | 'people' | 'runs' | 'settings' | 'answers' | 'sites' | 'email' | 'funded'
 
 /* ------------------------------------------------------------------ */
 /* Email check                                                         */

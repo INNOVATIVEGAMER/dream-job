@@ -1,4 +1,5 @@
 import type { ConnectOptions, HuntOptions, ReferralOptions } from '../../shared/api'
+import type { FundedDetail, FundingHuntOptions } from '../../shared/funded'
 import { isUndisclosed, UNDISCLOSED_WHY } from '../../shared/referral'
 import { ACTIVE_STATUSES, CHECK_STATUSES, HUNT_PORTALS } from '../../shared/types'
 import type { Store } from '../db/store'
@@ -7,10 +8,13 @@ import { onePlan } from '../runs/engine'
 import type { RunEngine } from '../runs/engine'
 import { applyPlan } from './apply'
 import { emailSpec } from './email'
+import { fundingPlan } from './funding'
 import { huntPlan, plannedSearches } from './hunt'
+import { outreachPlan, rewriteSpec } from './outreach'
 import { checkPostingsPlan, isCheckable } from './postings'
 import { checkSpec, connectPlan, peoplePlan, referralPlan } from './referral'
 import { resumeText } from './resume'
+import { sendSpec, sendSteps } from './send'
 
 /** The jobs connection requests can be for: found, or still in play after applying. */
 const REQUEST_STATUSES: readonly Status[] = ['found', ...ACTIVE_STATUSES]
@@ -131,6 +135,54 @@ export class Flows {
     const last = this.store.runs.last('email')
     if (last && Date.now() - new Date(last.started).getTime() < 20 * 60 * 60 * 1000) return
     await this.email().catch(() => undefined)
+  }
+
+  /** A funding hunt: one session per source, shortlisting the startups that fit and ruling out the rest. */
+  async fundingHunt(options: FundingHuntOptions): Promise<number> {
+    const profile = this.store.settings.profile()
+    if (!profile.headline.trim() && profile.roles.length === 0) throw new Error('Fill in your profile in Settings first: the hunt scores every startup against it.')
+    if (this.store.settings.funded().want.length === 0) throw new Error('Say what kinds of company you want in Settings, Funded outreach first: the hunt scores every startup against them.')
+    return this.engine.start(fundingPlan(this.store, [...new Set(options.sources)], options.window))
+  }
+
+  /** Finds the people at each funded startup and writes each a first message: one session per startup, 5 at a time. */
+  async outreach(companyIds: number[]): Promise<number> {
+    if (!this.store.settings.profile().name.trim()) throw new Error('Fill in your profile in Settings first.')
+    const startups: { company: Company; funded: FundedDetail }[] = []
+    for (const id of new Set(companyIds)) {
+      const company = this.store.companies.get(id)
+      const funded = this.store.funded.detail(id)
+      if (company && funded && funded.stage !== 'ruled-out' && funded.stage !== 'closed') startups.push({ company, funded })
+    }
+    if (startups.length === 0) throw new Error('Pick startups that are still in Funded: shortlisted, or written to.')
+    // The closest to the user's own work go first, whatever order they were picked in.
+    startups.sort((a, b) => (b.funded.score ?? 0) - (a.funded.score ?? 0))
+    return this.engine.start(outreachPlan(this.store, startups))
+  }
+
+  /** Sends what the user approved: emails from Gmail one at a time, and LinkedIn requests and messages for people with no address. */
+  async sendApproved(): Promise<number> {
+    const steps = sendSteps(this.store)
+    if (steps.length === 0) throw new Error('Nothing is approved yet. Approve an email first.')
+    const settings = this.store.settings.funded()
+    const hasEmail = steps.some(step => step.tool === 'gmail_send_email')
+    if (hasEmail && !this.store.settings.email().enabled) throw new Error('Gmail is turned off in Settings, Gmail.')
+    if (hasEmail && this.store.funded.sentToday() >= settings.perDay && steps.every(step => step.tool === 'gmail_send_email')) {
+      throw new Error(`Today's ${settings.perDay} emails have gone. What you approved goes tomorrow.`)
+    }
+    if (steps.some(step => step.tool !== 'gmail_send_email') && !this.store.settings.portals().linkedin.enabled) throw new Error('LinkedIn is turned off in Settings, and some of these go by LinkedIn.')
+    if (settings.attachResume && !this.store.settings.resume()) throw new Error('These attach your resume: add it in Settings first, or turn that off in Settings, Funded outreach.')
+    return this.engine.start(onePlan(sendSpec(this.store, steps)))
+  }
+
+  /** Writes one message again, with the user's note on what to change. */
+  async rewrite(messageId: number, note: string): Promise<number> {
+    const message = this.store.funded.message(messageId)
+    if (!message || (message.state !== 'draft' && message.state !== 'approved')) throw new Error('That email has gone, or is no longer kept.')
+    const company = this.store.companies.get(message.companyId)
+    const funded = this.store.funded.detail(message.companyId)
+    if (!company || !funded) throw new Error('That startup is no longer in Funded.')
+    return this.engine.start(onePlan(rewriteSpec(this.store, message, company, funded, note)))
   }
 
   async checkAccepted(): Promise<number> {

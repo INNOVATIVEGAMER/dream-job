@@ -9,6 +9,7 @@ import {
   HandPalmIcon,
   HouseIcon,
   MagnifyingGlassIcon,
+  RocketIcon,
   SparkleIcon,
   TableIcon,
   WarningIcon,
@@ -144,7 +145,7 @@ function useChatOpen(): [boolean, (isOpen: boolean | ((was: boolean) => boolean)
 /** The app's frame: the sidebar, the command menu, the screen, and the chat beside it. Each screen draws its own top bar. */
 export function Shell({ section, children }: { section: string; children: ReactNode }): JSX.Element {
   const status = useAppStatus()
-  const home = useData(() => api.home(), [], ['jobs', 'people'])
+  const home = useData(() => api.home(), [], ['jobs', 'people', 'funded'])
   const chat = useChat()
   const [isChatOpen, setChatOpen] = useChatOpen()
 
@@ -172,6 +173,7 @@ export function Shell({ section, children }: { section: string; children: ReactN
   const main: NavItem[] = [
     { to: '/', label: 'Home', icon: <HouseIcon />, match: 'home' },
     { to: '/tracker', label: 'Tracker', icon: <TableIcon />, match: 'tracker', badge: home.data?.companyCount || undefined },
+    { to: '/funded', label: 'Funded', icon: <RocketIcon />, match: 'funded', badge: home.data?.fundedCount || undefined },
     { to: '/hunt', label: 'Hunt', icon: <MagnifyingGlassIcon />, match: 'hunt' },
   ]
   const records: NavItem[] = [

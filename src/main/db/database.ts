@@ -410,6 +410,77 @@ const MIGRATIONS: Migration[] = [
       CREATE INDEX applications_job ON applications (job_id);
       CREATE INDEX applications_run ON applications (run_id);
     `),
+
+  // Funded startups: what a funding hunt kept of a company, the people there to write to, and each message to them.
+  db =>
+    db.exec(`
+      CREATE TABLE funded (
+        company_id INTEGER PRIMARY KEY REFERENCES companies (id),
+        stage TEXT NOT NULL,
+        about TEXT NOT NULL DEFAULT '',
+        round TEXT NOT NULL DEFAULT 'not-stated',
+        raised TEXT NOT NULL DEFAULT '',
+        announced TEXT,
+        investors TEXT NOT NULL DEFAULT '',
+        line TEXT NOT NULL DEFAULT '',
+        source TEXT NOT NULL,
+        source_link TEXT,
+        location TEXT NOT NULL DEFAULT '',
+        roles TEXT NOT NULL DEFAULT '',
+        careers_url TEXT,
+        careers_checked TEXT,
+        score INTEGER,
+        score_reasons TEXT,
+        rule_reason TEXT,
+        rule_line TEXT,
+        run_id INTEGER,
+        added TEXT NOT NULL,
+        updated TEXT NOT NULL
+      );
+      CREATE INDEX funded_stage ON funded (stage);
+      CREATE INDEX funded_run ON funded (run_id);
+
+      CREATE TABLE funded_people (
+        id INTEGER PRIMARY KEY,
+        company_id INTEGER NOT NULL REFERENCES companies (id),
+        name TEXT NOT NULL,
+        name_key TEXT NOT NULL,
+        title TEXT NOT NULL DEFAULT '',
+        email TEXT,
+        email_source TEXT,
+        email_note TEXT NOT NULL DEFAULT '',
+        linkedin_url TEXT,
+        person_id INTEGER REFERENCES people (id),
+        added TEXT NOT NULL,
+        UNIQUE (company_id, name_key)
+      );
+
+      CREATE TABLE funded_messages (
+        id INTEGER PRIMARY KEY,
+        person_id INTEGER NOT NULL REFERENCES funded_people (id) ON DELETE CASCADE,
+        company_id INTEGER NOT NULL REFERENCES companies (id),
+        kind TEXT NOT NULL DEFAULT 'first',
+        channel TEXT NOT NULL,
+        to_address TEXT,
+        subject TEXT NOT NULL DEFAULT '',
+        body TEXT NOT NULL,
+        facts TEXT NOT NULL DEFAULT '[]',
+        state TEXT NOT NULL DEFAULT 'draft',
+        created TEXT NOT NULL,
+        sent TEXT,
+        thread_id TEXT,
+        run_id INTEGER,
+        sent_run_id INTEGER
+      );
+      CREATE INDEX funded_messages_company ON funded_messages (company_id);
+      CREATE INDEX funded_messages_state ON funded_messages (state);
+    `),
+  // A star on a funded startup, and where it is as far as the user could work for it: what the Funded page filters by.
+  db =>
+    db.exec(`
+      ALTER TABLE funded ADD COLUMN starred INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE funded ADD COLUMN place TEXT;
+    `),
 ]
 
 type StepRow = { id: number; at: string; kind: string; text: string }

@@ -11,6 +11,7 @@ import {
   ListChecksIcon,
   MagnifyingGlassIcon,
   PaperPlaneTiltIcon,
+  RocketIcon,
   TableIcon,
   UserCheckIcon,
   UserPlusIcon,
@@ -43,6 +44,8 @@ type Command = { key: string; label: string; icon: ReactNode; shortcut?: string;
 
 const RUN: Command[] = [
   { key: 'hunt', label: 'Start a hunt', icon: <MagnifyingGlassIcon />, shortcut: 'H', run: () => go('/hunt') },
+  { key: 'funding', label: 'Start a funding hunt', icon: <RocketIcon />, run: () => go('/hunt/funded') },
+  { key: 'review', label: 'Review emails to founders', icon: <EnvelopeIcon />, run: () => go('/funded/review') },
   { key: 'apply', label: 'Pick found jobs to apply to', icon: <PaperPlaneTiltIcon />, shortcut: 'A', run: () => go('/tracker/found') },
   { key: 'connect', label: 'Pick companies to send connection requests', icon: <UserPlusIcon />, shortcut: 'R', run: () => go('/tracker/applied') },
   { key: 'email', label: 'Check email', icon: <EnvelopeIcon />, shortcut: 'E', run: () => go('/email') },
@@ -53,6 +56,7 @@ const RUN: Command[] = [
 const PAGES: Command[] = [
   { key: 'home', label: 'Go to Home', icon: <HouseIcon />, run: () => go('/') },
   { key: 'tracker', label: 'Go to Tracker', icon: <TableIcon />, run: () => go('/tracker') },
+  { key: 'funded', label: 'Go to Funded', icon: <RocketIcon />, run: () => go('/funded') },
   { key: 'never-show', label: 'Go to Never show', icon: <EyeSlashIcon />, run: () => go('/never-show') },
   { key: 'runs', label: 'Go to Run history', icon: <ClockCounterClockwiseIcon />, run: () => go('/runs') },
   { key: 'settings', label: 'Open Settings', icon: <GearIcon />, run: () => go('/settings') },

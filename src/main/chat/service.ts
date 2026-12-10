@@ -294,6 +294,7 @@ export class ChatService {
       changed: (...topics) => this.deps.onData(topics),
       halt: () => undefined,
       halted: () => null,
+      stopped: () => false,
     }
     const tools = chatTools({
       ctx,

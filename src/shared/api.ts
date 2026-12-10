@@ -1,3 +1,4 @@
+import type { FundedList, FundedMessageRow, FundedQuery, FundedRun, FundedSettings, FundingHuntOptions, MessageEdit } from './funded'
 import type {
   Activity,
   Application,
@@ -122,6 +123,20 @@ export type JobAppApi = {
     /** Where a referral ask stands: you set it. */
     setState: (id: number, state: OutreachState) => Promise<void>
   }
+  funded: {
+    /** Funded startups at one stage; the Sent and Replied stages also list each message that went. */
+    list: (query: FundedQuery) => Promise<FundedList>
+    /** Rules a startup out, closes it, or brings it back to where its messages put it. */
+    setStage: (companyIds: number[], stage: 'shortlisted' | 'closed' | 'ruled-out', why?: string) => Promise<void>
+    /** Stars startups, or takes the star off. */
+    setStarred: (companyIds: number[], starred: boolean) => Promise<void>
+    /** Every email written and not yet sent: to review first, then approved. */
+    review: () => Promise<FundedMessageRow[]>
+    /** Your changes to an email that hasn't gone. */
+    editMessage: (id: number, edit: MessageEdit) => Promise<void>
+    /** Approves an email, skips it, or puts it back to review. */
+    decide: (id: number, state: 'draft' | 'approved' | 'skipped') => Promise<void>
+  }
   runs: {
     page: (query: RunQuery) => Promise<RunPage>
     get: (id: number) => Promise<RunDetail | null>
@@ -137,6 +152,10 @@ export type JobAppApi = {
     jobs: (runId: number) => Promise<JobRow[]>
     /** The jobs a run ruled out, with the line and reason for each, whatever their status now. */
     discarded: (runId: number) => Promise<JobRow[]>
+    /** The startups a funding hunt shortlisted and ruled out. */
+    funded: (runId: number) => Promise<FundedRun>
+    /** What a send run sent, in order. */
+    sent: (runId: number) => Promise<FundedMessageRow[]>
   }
   flows: {
     hunt: (options: HuntOptions) => Promise<number>
@@ -153,6 +172,14 @@ export type JobAppApi = {
     checkAccepted: () => Promise<number>
     /** The email check; `count` overrides the setting for this one check. */
     email: (options: { count?: number }) => Promise<number>
+    /** One session per funding source: shortlists the startups that fit, and rules out the rest. */
+    fundingHunt: (options: FundingHuntOptions) => Promise<number>
+    /** Finds the people at each startup and writes an email to each: one session per startup. */
+    outreach: (companyIds: number[]) => Promise<number>
+    /** Sends what you approved: emails from Gmail one at a time, and LinkedIn requests for people with no address. */
+    sendApproved: () => Promise<number>
+    /** Writes one email again, with a note from you on what to change. */
+    rewrite: (messageId: number, note: string) => Promise<number>
   }
   email: {
     detail: (runId: number) => Promise<EmailRunDetail | null>
@@ -186,6 +213,7 @@ export type JobAppApi = {
     setReferral: (value: ReferralMessage) => Promise<void>
     setPortals: (value: PortalSettings) => Promise<void>
     setEmail: (value: EmailSettings) => Promise<void>
+    setFunded: (value: FundedSettings) => Promise<void>
     /** The model runs and new chats use: a value from Claude Code's list, or `default`. */
     setModel: (model: string) => Promise<void>
     finishSetup: () => Promise<void>
@@ -230,6 +258,12 @@ export const CHANNELS = [
   'companies:neverShown',
   'companies:addNeverShow',
   'outreach:setState',
+  'funded:list',
+  'funded:setStage',
+  'funded:setStarred',
+  'funded:review',
+  'funded:editMessage',
+  'funded:decide',
   'runs:page',
   'runs:get',
   'runs:answer',
@@ -239,6 +273,8 @@ export const CHANNELS = [
   'runs:setField',
   'runs:jobs',
   'runs:discarded',
+  'runs:funded',
+  'runs:sent',
   'flows:hunt',
   'flows:apply',
   'flows:checkPostings',
@@ -247,6 +283,10 @@ export const CHANNELS = [
   'flows:referral',
   'flows:checkAccepted',
   'flows:email',
+  'flows:fundingHunt',
+  'flows:outreach',
+  'flows:sendApproved',
+  'flows:rewrite',
   'email:detail',
   'email:undo',
   'chat:state',
@@ -265,6 +305,7 @@ export const CHANNELS = [
   'settings:setReferral',
   'settings:setPortals',
   'settings:setEmail',
+  'settings:setFunded',
   'settings:setModel',
   'settings:finishSetup',
   'settings:answers',

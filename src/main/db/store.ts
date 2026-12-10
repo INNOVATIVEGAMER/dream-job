@@ -28,6 +28,7 @@ import { Chats } from './chats'
 import { Companies, furthest, NeverShow } from './companies'
 import { openDatabase } from './database'
 import { Emails } from './emails'
+import { Funded } from './funded'
 import { changeLine, JOB_FROM, JOB_ROW, Jobs, toRow } from './jobs'
 import { OutreachStore } from './outreach'
 import { People } from './people'
@@ -51,6 +52,7 @@ export class Store {
   readonly neverShow: NeverShow
   readonly chats: Chats
   readonly applications: Applications
+  readonly funded: Funded
 
   private constructor(private readonly db: DatabaseSync) {
     this.companies = new Companies(db)
@@ -64,6 +66,7 @@ export class Store {
     this.neverShow = new NeverShow(this.companies)
     this.chats = new Chats(db)
     this.applications = new Applications(db)
+    this.funded = new Funded(db, this.companies, this.activity)
   }
 
   static open(path: string): Store {
@@ -263,7 +266,7 @@ export class Store {
         .filter(ask => ask.personId === person.id)
         .map(ask => ({ outreachId: ask.id, jobId: ask.jobId, role: ask.role, state: ask.state, sent: ask.sent })),
     }))
-    return { company, jobs: this.jobs.forCompany(id), people, activity: this.activity.forCompany(id) }
+    return { company, jobs: this.jobs.forCompany(id), people, activity: this.activity.forCompany(id), funded: this.funded.detail(id) }
   }
 
   /** One job's page: the job, its company, its history, who was asked about it, and what was sent when applying. */
@@ -456,6 +459,28 @@ export class Store {
       }
     }
 
+    // Emails to founders written and waiting, and founders who wrote back.
+    const fundedCounts = this.funded.counts()
+    const toReview = this.funded.review().filter(message => message.state === 'draft').length
+    if (toReview) {
+      needsYou.push({
+        id: 'funded-review',
+        icon: 'envelope',
+        title: `${toReview} ${toReview === 1 ? 'email' : 'emails'} to review`,
+        body: 'Written to founders: nothing goes until you approve it',
+        action: { label: 'Review', to: '#/funded/review' },
+      })
+    }
+    if (fundedCounts.replied) {
+      needsYou.push({
+        id: 'funded-replied',
+        icon: 'chat',
+        title: `${fundedCounts.replied} funded ${fundedCounts.replied === 1 ? 'startup' : 'startups'} replied`,
+        body: 'Found by the email check',
+        action: { label: 'Open', to: '#/funded/replied' },
+      })
+    }
+
     if (!this.settings.resume()) {
       needsYou.push({ id: 'resume', icon: 'warning', title: 'Add your resume', body: 'Applications and referral messages attach it', action: { label: 'Add', to: '#/settings/resume' } })
     }
@@ -463,6 +488,7 @@ export class Store {
     return {
       counts,
       companyCount: this.companies.count(),
+      fundedCount: this.funded.pipelineCount(),
       foundCount: counts['found'] ?? 0,
       needsYou,
       recentRuns: this.runs.recent(4),

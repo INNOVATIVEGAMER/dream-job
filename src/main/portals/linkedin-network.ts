@@ -36,7 +36,7 @@ const SIGNED_OUT = `/\\/(login|authwall|checkpoint|uas)\\b/.test(location.pathna
  */
 const ROOTS = `(() => { const host = document.querySelector('#interop-outlet'); const overlay = host && host.shadowRoot; if (!overlay) return [document]; return location.pathname.startsWith('/messaging/') ? [document, overlay] : [overlay]; })()`
 
-const vanityOf = (profile: string): string | null => {
+export const vanityOf = (profile: string): string | null => {
   try {
     const match = new URL(profile.startsWith('http') ? profile : `https://www.linkedin.com/in/${profile.replace(/^\/?(in\/)?/, '')}`).pathname.match(/^\/in\/([^/]+)/)
     return match?.[1] ? decodeURIComponent(match[1]) : null
@@ -45,7 +45,7 @@ const vanityOf = (profile: string): string | null => {
   }
 }
 
-const profileUrl = (vanity: string): string => `https://www.linkedin.com/in/${encodeURIComponent(vanity)}/`
+export const profileUrl = (vanity: string): string => `https://www.linkedin.com/in/${encodeURIComponent(vanity)}/`
 
 /** A company page's slug, from its link or the slug itself. */
 const slugOf = (page: string): string | null => {
@@ -382,6 +382,86 @@ async function connectionsAt(ctx: RunContext, companyId: string): Promise<{ peop
   return { people, signedOut: false }
 }
 
+/**
+ * Types a message to a 1st-degree connection word for word, attaches the
+ * resume when one is given, and sends it. Answers null once LinkedIn shows
+ * it sent, or why it did not go: nothing goes unless the box holds the
+ * wording exactly.
+ */
+export async function sendLinkedInMessage(ctx: RunContext, person: { name: string; profileUrl: string }, message: string, resume: string | null): Promise<string | null> {
+  const vanity = vanityOf(person.profileUrl)
+  if (!vanity) return `${person.name}'s profile link is not a LinkedIn profile.`
+  await ctx.chrome.openPage(profileUrl(vanity))
+  // Boxes left from earlier people go first, so only this person's can open.
+  await closeLeftoverBoxes(ctx)
+  const page = await steadyProfile(ctx)
+  if (page.signedOut) return 'LinkedIn is signed out in the app\'s Chrome. Call hand_to_user with what "sign-in", then try again.'
+  if (page.degree !== '1st') return `${person.name} is not a 1st-degree connection on LinkedIn (${page.degree || 'unknown'}). Skipped.`
+  if (!page.message) return `${person.name}'s profile has no Message button. Skipped.`
+  const shownName = page.name || person.name
+  const shownFirst = shownName.split(' ')[0] ?? shownName
+
+  await clickPoint(ctx, page.message)
+  if (!(await openBox(ctx, shownFirst))) {
+    const seen = await ctx.chrome.evaluate<Editor>(EDITOR_SCRIPT(shownFirst)).catch(() => null)
+    const others = seen?.open ? `${seen.open} other box${seen.open === 1 ? '' : 'es'}` : 'no other box'
+    const where = seen ? ` (page ${seen.path}, ${others} open)` : ''
+    return `No message box to ${person.name} opened${where}. Skipped.`
+  }
+  await sleep(800)
+  const editor = await ctx.chrome.evaluate<Editor>(EDITOR_SCRIPT(shownFirst))
+  if (!editor.found) return `The message box to ${person.name} closed before the message went in. Skipped.`
+  if (linesOf(editor.text ?? '').length) return `There is an unsent draft to ${person.name} in LinkedIn. It is the user's: left as it is, and skipped.`
+
+  // Type it as written: each line, with Shift+Enter between lines so nothing sends early.
+  await ctx.chrome.evaluate(`(() => { const { ed } = ${BOX}; if (ed) ed.focus(); })()`, true)
+  const lines = message.replace(/\r/g, '').split('\n')
+  for (const [i, line] of lines.entries()) {
+    if (line) await ctx.chrome.insertText(line)
+    if (i < lines.length - 1) await ctx.chrome.pressKey('Enter', true)
+  }
+  await sleep(500)
+  let box = await ctx.chrome.evaluate<Box>(BOX_SCRIPT)
+  if (box.none || JSON.stringify(linesOf(box.text ?? '')) !== JSON.stringify(linesOf(message))) {
+    await clearBox(ctx)
+    return 'The message box did not hold the approved wording exactly, so nothing was sent. Skipped.'
+  }
+
+  if (resume) {
+    const name = basename(resume)
+    await ctx.chrome.setFilesAt(`(() => { const { box } = ${BOX}; return box && (box.querySelector('input[type="file"][accept*=".pdf"]') || box.querySelector('input[type="file"]')); })()`, [resume])
+    // The preview may cut a long name short: its start, or the .pdf, shows it attached.
+    const shownAs = [name, name.slice(0, 15), '.pdf'].map(text => JSON.stringify(text)).join(', ')
+    if (!(await waitFor(ctx, `(() => { const text = ((${BOX}).box?.innerText || ''); return [${shownAs}].some(part => text.includes(part)); })()`, 20_000))) {
+      await clearBox(ctx)
+      return 'The resume did not attach, so nothing was sent. Skipped.'
+    }
+    await sleep(1500)
+    box = await ctx.chrome.evaluate<Box>(BOX_SCRIPT)
+  }
+  if (!box.send) {
+    await clearBox(ctx)
+    return 'Send was not ready, so nothing was sent. Skipped.'
+  }
+  await ctx.chrome.allowSubmit()
+  await clickPoint(ctx, box.send)
+  // Sent once the box is empty and the conversation shows the message: its longest plain line, which no other text shares.
+  const marker = [...linesOf(message)].filter(line => !/https?:\/\//.test(line)).sort((a, b) => b.length - a.length)[0]?.slice(0, 60) || (linesOf(message)[0] ?? '').slice(0, 60)
+  const went = await waitFor(
+    ctx,
+    `(() => { const { ed } = ${BOX}; const text = ${OVERLAY_TEXT}; return (!ed || !ed.innerText.trim()) && text.includes(${JSON.stringify(marker)}) && !/failed to send|message not sent|couldn.t send/i.test(text); })()`,
+    15_000,
+  )
+  if (!went) return `LinkedIn did not show the message to ${person.name} as sent. Check Chrome before trying again: it may have gone.`
+  return null
+}
+
+/** Closes the box a message just went from, so the next person's is the only one open. */
+export async function closeSentBox(ctx: RunContext): Promise<void> {
+  const after = await ctx.chrome.evaluate<Box>(BOX_SCRIPT).catch(() => ({ close: null }) as Box)
+  if (after.close) await clickPoint(ctx, after.close).catch(() => undefined)
+}
+
 /** What a referral session sends: the message about one job, to the people picked. */
 export type MessagePlan = { jobId: number; personIds: number[]; resume: boolean }
 
@@ -693,78 +773,15 @@ export function linkedinNetworkTools(ctx: RunContext, which: { connect?: Company
           const resume = plan.resume ? namedResume(ctx) : null
           if (plan.resume && !resume) return refuse('The message attaches the resume, and there is none in Settings. Finish now.')
 
-          const vanity = vanityOf(person.profileUrl)
-          if (!vanity) return refuse(`${person.name}'s profile link is not a LinkedIn profile.`)
-          await ctx.chrome.openPage(profileUrl(vanity))
-          // Boxes left from earlier people go first, so only this person's can open.
-          await closeLeftoverBoxes(ctx)
-          const page = await steadyProfile(ctx)
-          if (page.signedOut) return refuse('LinkedIn is signed out in the app\'s Chrome. Call hand_to_user with what "sign-in", then try again.')
-          if (page.degree !== '1st') return refuse(`${person.name} is not a 1st-degree connection on LinkedIn (${page.degree || 'unknown'}). Skipped.`)
-          if (!page.message) return refuse(`${person.name}'s profile has no Message button. Skipped.`)
-          const shownName = page.name || person.name
-          const shownFirst = shownName.split(' ')[0] ?? shownName
-
-          await clickPoint(ctx, page.message)
-          if (!(await openBox(ctx, shownFirst))) {
-            const seen = await ctx.chrome.evaluate<Editor>(EDITOR_SCRIPT(shownFirst)).catch(() => null)
-            const others = seen?.open ? `${seen.open} other box${seen.open === 1 ? '' : 'es'}` : 'no other box'
-            const where = seen ? ` (page ${seen.path}, ${others} open)` : ''
-            return refuse(`No message box to ${person.name} opened${where}. Skipped.`)
-          }
-          await sleep(800)
-          const editor = await ctx.chrome.evaluate<Editor>(EDITOR_SCRIPT(shownFirst))
-          if (!editor.found) return refuse(`The message box to ${person.name} closed before the message went in. Skipped.`)
-          if (linesOf(editor.text ?? '').length) return refuse(`There is an unsent draft to ${person.name} in LinkedIn. It is the user's: left as it is, and skipped.`)
-
-          // Type it as written: each line, with Shift+Enter between lines so nothing sends early.
-          await ctx.chrome.evaluate(`(() => { const { ed } = ${BOX}; if (ed) ed.focus(); })()`, true)
-          const lines = message.replace(/\r/g, '').split('\n')
-          for (const [i, line] of lines.entries()) {
-            if (line) await ctx.chrome.insertText(line)
-            if (i < lines.length - 1) await ctx.chrome.pressKey('Enter', true)
-          }
-          await sleep(500)
-          let box = await ctx.chrome.evaluate<Box>(BOX_SCRIPT)
-          if (box.none || JSON.stringify(linesOf(box.text ?? '')) !== JSON.stringify(linesOf(message))) {
-            await clearBox(ctx)
-            return refuse('The message box did not hold the approved wording exactly, so nothing was sent. Skipped.')
-          }
-
-          if (resume) {
-            const name = basename(resume)
-            await ctx.chrome.setFilesAt(`(() => { const { box } = ${BOX}; return box && (box.querySelector('input[type="file"][accept*=".pdf"]') || box.querySelector('input[type="file"]')); })()`, [resume])
-            // The preview may cut a long name short: its start, or the .pdf, shows it attached.
-            const shownAs = [name, name.slice(0, 15), '.pdf'].map(text => JSON.stringify(text)).join(', ')
-            if (!(await waitFor(ctx, `(() => { const text = ((${BOX}).box?.innerText || ''); return [${shownAs}].some(part => text.includes(part)); })()`, 20_000))) {
-              await clearBox(ctx)
-              return refuse('The resume did not attach, so nothing was sent. Skipped.')
-            }
-            await sleep(1500)
-            box = await ctx.chrome.evaluate<Box>(BOX_SCRIPT)
-          }
-          if (!box.send) {
-            await clearBox(ctx)
-            return refuse('Send was not ready, so nothing was sent. Skipped.')
-          }
-          await ctx.chrome.allowSubmit()
-          await clickPoint(ctx, box.send)
-          // Sent once the box is empty and the conversation shows the message: its longest plain line, which no other text shares.
-          const marker = [...linesOf(message)].filter(line => !/https?:\/\//.test(line)).sort((a, b) => b.length - a.length)[0]?.slice(0, 60) || (linesOf(message)[0] ?? '').slice(0, 60)
-          const went = await waitFor(
-            ctx,
-            `(() => { const { ed } = ${BOX}; const text = ${OVERLAY_TEXT}; return (!ed || !ed.innerText.trim()) && text.includes(${JSON.stringify(marker)}) && !/failed to send|message not sent|couldn.t send/i.test(text); })()`,
-            15_000,
-          )
-          if (!went) return refuse(`LinkedIn did not show the message to ${person.name} as sent. Check Chrome before trying again: it may have gone.`)
+          const problem = await sendLinkedInMessage(ctx, person, message, resume)
+          if (problem) return refuse(problem)
 
           store.recordOutreach({ jobId: job.id, personId: person.id, message, resume: !!resume }, ctx.runId)
           store.jobs.appendNote(job.id, `Referral message sent to ${person.name} (${person.headline}).`)
           ctx.count('messaged')
           ctx.changed('people', 'jobs')
           ctx.log('good', `Message sent to ${person.name} about ${job.role}`)
-          const after = await ctx.chrome.evaluate<Box>(BOX_SCRIPT).catch(() => ({ close: null }) as Box)
-          if (after.close) await clickPoint(ctx, after.close).catch(() => undefined)
+          await closeSentBox(ctx)
           return say(`Sent to ${person.name}.`)
         },
         {

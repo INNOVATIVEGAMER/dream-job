@@ -55,6 +55,14 @@ const api: JobAppApi = {
   outreach: {
     setState: call('outreach:setState'),
   },
+  funded: {
+    list: call('funded:list'),
+    setStage: call('funded:setStage'),
+    setStarred: call('funded:setStarred'),
+    review: call('funded:review'),
+    editMessage: call('funded:editMessage'),
+    decide: call('funded:decide'),
+  },
   runs: {
     page: call('runs:page'),
     get: call('runs:get'),
@@ -65,6 +73,8 @@ const api: JobAppApi = {
     setField: call('runs:setField'),
     jobs: call('runs:jobs'),
     discarded: call('runs:discarded'),
+    funded: call('runs:funded'),
+    sent: call('runs:sent'),
   },
   flows: {
     hunt: call('flows:hunt'),
@@ -75,6 +85,10 @@ const api: JobAppApi = {
     referral: call('flows:referral'),
     checkAccepted: call('flows:checkAccepted'),
     email: call('flows:email'),
+    fundingHunt: call('flows:fundingHunt'),
+    outreach: call('flows:outreach'),
+    sendApproved: call('flows:sendApproved'),
+    rewrite: call('flows:rewrite'),
   },
   email: {
     detail: call('email:detail'),
@@ -101,6 +115,7 @@ const api: JobAppApi = {
     setReferral: call('settings:setReferral'),
     setPortals: call('settings:setPortals'),
     setEmail: call('settings:setEmail'),
+    setFunded: call('settings:setFunded'),
     setModel: call('settings:setModel'),
     finishSetup: call('settings:finishSetup'),
     answers: call('settings:answers'),

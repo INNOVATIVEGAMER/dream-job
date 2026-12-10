@@ -16,6 +16,7 @@ import {
   TrashIcon,
   TableIcon,
   UserPlusIcon,
+  UsersIcon,
   WarningIcon,
   XCircleIcon,
 } from '@phosphor-icons/react'
@@ -52,6 +53,7 @@ import {
 } from '../../ui/nx'
 import { RunCardView } from './Cards'
 import { FormView } from './Form'
+import { FundedTables, SentByRun, useFundedRun } from './FundedTables'
 
 const isActive = (status: LaneStatus | RunState['status']): boolean => status === 'running' || status === 'waiting'
 
@@ -279,7 +281,36 @@ async function requestsForJob(jobId: number): Promise<void> {
 function NextSteps({ run }: { run: RunState }): JSX.Element | null {
   const found = useData(() => (run.flow === 'hunt' ? api.runs.jobs(run.id) : Promise.resolve([] as JobRow[])), [run.id, run.flow], ['jobs'])
   const foundIds = (found.data ?? []).filter(job => job.status === 'found').map(job => job.id)
+  const funded = useFundedRun(run.id, run.flow === 'funding')
+  const shortlistedIds = [...funded.shortlisted, ...funded.ruledOut].filter(row => row.stage === 'shortlisted').map(row => row.companyId)
+  const review = useData(() => (run.flow === 'outreach' ? api.funded.review() : Promise.resolve([])), [run.id, run.flow], ['funded'])
+  const toReview = (review.data ?? []).filter(message => message.state === 'draft').length
   switch (run.flow) {
+    case 'funding':
+      return (
+        <>
+          {shortlistedIds.length > 0 && (
+            <Button startIcon={<UsersIcon />} onClick={() => void attempt(() => api.flows.outreach(shortlistedIds)).then(id => id && go('/run'))}>
+              Find people and write emails for {shortlistedIds.length}
+            </Button>
+          )}
+          <Button variant="outline" startIcon={<TableIcon />} onClick={() => go('/funded/shortlisted')}>
+            Open Funded
+          </Button>
+        </>
+      )
+    case 'outreach':
+      return (
+        <Button startIcon={<EnvelopeIcon />} onClick={() => go('/funded/review')}>
+          {toReview ? `Review ${toReview} ${toReview === 1 ? 'email' : 'emails'}` : 'Open To review'}
+        </Button>
+      )
+    case 'send':
+      return (
+        <Button variant="outline" startIcon={<TableIcon />} onClick={() => go('/funded/sent')}>
+          Open sent
+        </Button>
+      )
     case 'apply':
       return (
         <>
@@ -350,7 +381,7 @@ function EndedBanner({ run, presentation = 'banner' }: { run: RunState; presenta
     <Alert variant={ended.variant} presentation={presentation} layout="inline" role="status">
       <AlertIcon>{ended.icon}</AlertIcon>
       <AlertContent>
-        <AlertTitle>{ended.title[run.flow === 'hunt' ? 'hunt' : 'other']}</AlertTitle>
+        <AlertTitle>{ended.title[run.flow === 'hunt' || run.flow === 'funding' ? 'hunt' : 'other']}</AlertTitle>
         {run.result && <AlertDescription>{run.result}</AlertDescription>}
       </AlertContent>
       <div className="nx:flex nx:flex-wrap nx:gap-2">
@@ -387,15 +418,19 @@ function OneSession({ run }: { run: RunState }): JSX.Element {
   const lane = run.lanes[0]!
   const busy = isActive(run.status)
   const isHunt = run.flow === 'hunt'
+  const isFunding = run.flow === 'funding'
   const jobs = useHuntJobs(run.id, isHunt)
+  const funded = useFundedRun(run.id, isFunding)
   return (
     <RunBody
-      wide={isHunt}
+      wide={isHunt || isFunding}
       main={
         <>
           {run.card ? <RunCardView card={run.card} form={lane.form} /> : busy ? <Now lane={lane} /> : <EndedBanner run={run} presentation="card" />}
           <LaneForm lane={lane} />
           {isHunt && <HuntTables jobs={jobs} portal={lane.portal} live={busy} />}
+          {isFunding && <FundedTables funded={funded} source={lane.portal} live={busy} />}
+          {run.flow === 'send' && <SentByRun runId={run.id} live={busy} />}
         </>
       }
       side={
@@ -461,12 +496,16 @@ function ManySessions({ run }: { run: RunState }): JSX.Element {
   const [picked, setPicked] = useState<string | null>(null)
   const busy = isActive(run.status)
   const isHunt = run.flow === 'hunt'
+  const isFunding = run.flow === 'funding'
+  // A hunt of either kind has Overall: what every session found, together.
+  const hasOverall = isHunt || isFunding
   const jobs = useHuntJobs(run.id, isHunt)
+  const funded = useFundedRun(run.id, isFunding)
 
   const waiting = run.lanes.find(one => one.status === 'waiting')
   const lane = run.lanes.find(one => one.key === picked) ?? waiting ?? run.lanes.find(one => one.status === 'running') ?? run.lanes[0]!
   // A hunt opens on Overall, unless a session needs the user.
-  const overall = isHunt && (picked === OVERALL || (picked === null && !waiting))
+  const overall = hasOverall && (picked === OVERALL || (picked === null && !waiting))
   const done = run.lanes.filter(one => !isActive(one.status) && one.status !== 'queued').length
 
   return (
@@ -481,7 +520,7 @@ function ManySessions({ run }: { run: RunState }): JSX.Element {
           </div>
           <Progress aria-label="Sessions done" value={Math.round((done / run.lanes.length) * 100)} />
         </div>
-        {isHunt && (
+        {hasOverall && (
           <button type="button" aria-pressed={overall} onClick={() => setPicked(OVERALL)} className={`${navItem(overall)} nx:mt-2`}>
             <span className="nx:inline-flex nx:pt-0.5">
               <SquaresFourIcon size={14} className="nx:text-muted-foreground" />
@@ -489,7 +528,9 @@ function ManySessions({ run }: { run: RunState }): JSX.Element {
             <span className="nx:flex nx:flex-col nx:min-w-0 nx:flex-1">
               <span className="nx:typography-label-default">Overall</span>
               <span className="nx:typography-body-small nx:text-muted-foreground">
-                Added {jobs.added.length}, discarded {jobs.discarded.length}
+                {isFunding
+                  ? `Shortlisted ${funded.shortlisted.filter(row => row.stage !== 'ruled-out').length}, ruled out ${funded.ruledOut.filter(row => row.stage === 'ruled-out').length}`
+                  : `Added ${jobs.added.length}, discarded ${jobs.discarded.length}`}
               </span>
             </span>
           </button>
@@ -523,14 +564,14 @@ function ManySessions({ run }: { run: RunState }): JSX.Element {
         {!busy && <span className="nx:typography-body-small nx:text-muted-foreground nx:mt-auto nx:px-3 nx:pt-4">{usageLine(run)}</span>}
       </nav>
       <div className="nx:flex-1 nx:min-w-0 nx:px-8 nx:py-6">
-        <div className={`${isHunt ? 'nx:max-w-[960px]' : 'nx:max-w-[720px]'} nx:flex nx:flex-col nx:gap-5`}>
+        <div className={`${hasOverall ? 'nx:max-w-[960px]' : 'nx:max-w-[720px]'} nx:flex nx:flex-col nx:gap-5`}>
           {overall ? (
             <>
               <div className="nx:flex nx:flex-col nx:min-w-0">
                 <span className="nx:typography-label-default">Overall</span>
-                <Numbers items={[run.subtitle ?? '', 'Every portal'].filter(Boolean)} />
+                <Numbers items={[run.subtitle ?? '', isFunding ? 'Every source' : 'Every portal'].filter(Boolean)} />
               </div>
-              <HuntTables jobs={jobs} portal={null} live={busy} />
+              {isFunding ? <FundedTables funded={funded} source={null} live={busy} /> : <HuntTables jobs={jobs} portal={null} live={busy} />}
             </>
           ) : (
             <>
@@ -543,7 +584,7 @@ function ManySessions({ run }: { run: RunState }): JSX.Element {
                   ) : (
                     <span className="nx:typography-label-default">{lane.title}</span>
                   )}
-                  <Numbers items={[lane.jobId ? lane.title : lane.subtitle, lane.portal ? portalName(lane.portal) || lane.portal : null].filter(Boolean) as string[]} />
+                  <Numbers items={[lane.jobId ? lane.title : lane.subtitle, lane.portal && !isFunding ? portalName(lane.portal) || lane.portal : null].filter(Boolean) as string[]} />
                 </div>
                 <div className="nx:flex nx:items-center nx:gap-2 nx:shrink-0">
                   {isActive(lane.status) && (
@@ -563,6 +604,7 @@ function ManySessions({ run }: { run: RunState }): JSX.Element {
               )}
               <LaneForm lane={lane} />
               {isHunt && <HuntTables jobs={jobs} portal={lane.portal} live={isActive(lane.status)} />}
+              {isFunding && <FundedTables funded={funded} source={lane.portal} live={isActive(lane.status)} />}
               <Group title="Steps">
                 <Steps events={lane.events} busy={isActive(lane.status)} waiting={lane.status === 'waiting'} />
               </Group>

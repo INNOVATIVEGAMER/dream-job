@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { JSX } from 'react'
 
-import { ArrowSquareOutIcon, ArrowsClockwiseIcon, ChatTextIcon, DotsThreeIcon, PaperPlaneTiltIcon, PlusIcon, UserPlusIcon } from '@phosphor-icons/react'
+import { ArrowSquareOutIcon, ArrowsClockwiseIcon, ChatTextIcon, DotsThreeIcon, PaperPlaneTiltIcon, PlusIcon, UserPlusIcon, UsersIcon } from '@phosphor-icons/react'
 
 import type { CompanyEdit } from '../../../shared/api'
 import { askBlock } from '../../../shared/profile'
@@ -48,6 +48,7 @@ import {
 } from '../ui/nx'
 import { AddJobDialog } from './AddJob'
 import { askableJobs, AskReferralDialog } from './AskReferral'
+import { FundedPeople, FundingGroups, fundedProps } from './FundedCompany'
 
 const STAGES = [
   { value: 'startup', label: 'Startup' },
@@ -101,7 +102,7 @@ function PersonRow({ person }: { person: CompanyPerson }): JSX.Element {
 /** One company: its jobs, its people and what each was asked, notes and everything that happened at it. */
 export function CompanyScreen({ id, asking = false }: { id: number; asking?: boolean }): JSX.Element {
   const status = useAppStatus()
-  const detail = useData(() => api.companies.get(id), [id], ['jobs', 'people'])
+  const detail = useData(() => api.companies.get(id), [id], ['jobs', 'people', 'funded'])
   const months = useExperience()
   const company = detail.data?.company
   const [adding, setAdding] = useState(false)
@@ -127,7 +128,13 @@ export function CompanyScreen({ id, asking = false }: { id: number; asking?: boo
     )
   }
 
-  const { jobs, people, activity } = detail.data
+  const { jobs, people, activity, funded } = detail.data
+  // A startup a funding hunt found, with no job of its own in the tracker, belongs to Funded.
+  const crumbs = funded && jobs.every(job => job.status === 'discarded') ? [{ label: 'Funded', to: '/funded' }] : [{ label: 'Tracker', to: '/tracker' }]
+  const inFunded = !!funded && funded.stage !== 'ruled-out' && funded.stage !== 'closed'
+  const findPeople = async (): Promise<void> => {
+    if (await attempt(() => api.flows.outreach([id]))) go('/run')
+  }
   const current = people.filter(person => person.current)
   // Connected first, then requests still out; people who left come after, on their own.
   const here = [...current.filter(person => person.state === 'connected'), ...current.filter(person => person.state !== 'connected')]
@@ -170,7 +177,7 @@ export function CompanyScreen({ id, asking = false }: { id: number; asking?: boo
   return (
     <Page
       title={company.name}
-      crumbs={[{ label: 'Tracker', to: '/tracker' }]}
+      crumbs={crumbs}
       layout="bare"
       actions={
         <>
@@ -189,6 +196,9 @@ export function CompanyScreen({ id, asking = false }: { id: number; asking?: boo
               >
                 Merge into another company
               </DropdownMenuItem>
+              {funded && inFunded && <DropdownMenuItem onSelect={() => void attempt(() => api.funded.setStage([id], 'ruled-out'), 'Ruled out')}>Rule out of Funded</DropdownMenuItem>}
+              {funded && inFunded && funded.stage !== 'shortlisted' && <DropdownMenuItem onSelect={() => void attempt(() => api.funded.setStage([id], 'closed'), 'Closed')}>Close in Funded</DropdownMenuItem>}
+              {funded && !inFunded && <DropdownMenuItem onSelect={() => void attempt(() => api.funded.setStage([id], 'shortlisted'), 'Back in Funded')}>{funded.stage === 'ruled-out' ? 'Shortlist in Funded' : 'Reopen in Funded'}</DropdownMenuItem>}
             </DropdownMenuContent>
           </DropdownMenu>
           <Button size="sm" startIcon={<ChatTextIcon />} disabled={!canAsk} title={askTitle} onClick={() => setAsking(true)}>
@@ -207,6 +217,8 @@ export function CompanyScreen({ id, asking = false }: { id: number; asking?: boo
               <InlineField heading value={company.name} placeholder="Name" label="Company name" check={value => (value ? null : 'A company needs a name')} onSave={value => edit({ field: 'name', value })} />
               <Numbers items={[capitalize(company.stage), ...(company.headcount ? [`${company.headcount} people`] : []), `${jobs.length} ${jobs.length === 1 ? 'job' : 'jobs'}`]} />
             </div>
+            {funded?.about && <span className="nx:typography-body-default">{funded.about}</span>}
+            {funded && <FundingGroups funded={funded} />}
             <Group
               title="Jobs"
               action={
@@ -215,6 +227,8 @@ export function CompanyScreen({ id, asking = false }: { id: number; asking?: boo
                 </Button>
               }
             >
+              {jobs.length === 0 && <span className="nx:typography-body-small nx:text-muted-foreground">{funded ? (funded.roles ? `Its careers page: ${funded.roles}` : 'None posted yet.') : 'No jobs here yet.'}</span>}
+              {jobs.length > 0 && (
               <Table aria-label={`Jobs at ${company.name}`} density="compact">
                 <TableHeader>
                   <TableRow>
@@ -255,11 +269,17 @@ export function CompanyScreen({ id, asking = false }: { id: number; asking?: boo
                   ))}
                 </TableBody>
               </Table>
+              )}
             </Group>
             <Group
               title="People"
               action={
                 <div className="nx:flex nx:gap-1">
+                  {inFunded && (
+                    <Button variant="ghost" size="sm" startIcon={<UsersIcon />} disabled={isBusy} title="Finds the people who run it and writes each an email for you to review. Nothing is sent." onClick={() => void findPeople()}>
+                      {funded?.people.length ? 'Find more people' : 'Find people'}
+                    </Button>
+                  )}
                   <Button
                     variant="ghost"
                     size="sm"
@@ -283,8 +303,13 @@ export function CompanyScreen({ id, asking = false }: { id: number; asking?: boo
                 </div>
               }
             >
+              {funded && <FundedPeople funded={funded} />}
               {people.length === 0 ? (
-                <span className="nx:typography-body-small nx:text-muted-foreground">No one here yet. Refresh finds your connections here; Send requests reaches new people.</span>
+                funded?.people.length ? null : (
+                  <span className="nx:typography-body-small nx:text-muted-foreground">
+                    {inFunded ? 'No one here yet. Find people looks for the people who run it.' : 'No one here yet. Refresh finds your connections here; Send requests reaches new people.'}
+                  </span>
+                )
               ) : (
                 <div className="nx:flex nx:flex-col nx:gap-2">
                   <Numbers
@@ -329,6 +354,7 @@ export function CompanyScreen({ id, asking = false }: { id: number; asking?: boo
             <Props
               items={[
                 ['Stage', <Choice key="stage" value={company.stage} options={STAGES} size="sm" variant="borderless" ariaLabel="Stage" onChange={stage => void attempt(() => api.companies.setStage(id, stage))} />],
+                ...(funded ? fundedProps(funded) : []),
                 ['People', <InlineField key="people" value={company.headcount ?? ''} placeholder="Not known" label="How many people work there" onSave={value => edit({ field: 'headcount', value })} />],
                 ['LinkedIn', <InlineLink key="li" value={company.linkedinUrl ?? ''} placeholder="Add the LinkedIn page" label="LinkedIn page" onSave={value => edit({ field: 'linkedinUrl', value })} />],
                 ['Website', <InlineLink key="web" value={company.website ?? ''} placeholder="Add the website" label="Website" onSave={value => edit({ field: 'website', value })} />],

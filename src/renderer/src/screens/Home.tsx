@@ -9,6 +9,7 @@ import {
   MagnifyingGlassIcon,
   PaperPlaneTiltIcon,
   PlusIcon,
+  RocketIcon,
   SignInIcon,
   UserPlusIcon,
   UsersThreeIcon,
@@ -48,6 +49,9 @@ const FLOW_ICON: Record<string, ReactNode> = {
   connect: <UserPlusIcon size={14} />,
   referral: <ChatCircleIcon size={14} />,
   email: <EnvelopeIcon size={14} />,
+  funding: <RocketIcon size={14} />,
+  outreach: <UsersThreeIcon size={14} />,
+  send: <EnvelopeIcon size={14} />,
 }
 
 const NEED_ICON: Record<NeedsYou['icon'], ReactNode> = {
@@ -56,6 +60,7 @@ const NEED_ICON: Record<NeedsYou['icon'], ReactNode> = {
   chat: <ChatCircleIcon className="nx:text-success-subtle-foreground" />,
   hand: <HandPalmIcon className="nx:text-warning-subtle-foreground" />,
   warning: <WarningIcon className="nx:text-warning-subtle-foreground" />,
+  envelope: <EnvelopeIcon className="nx:text-warning-subtle-foreground" />,
 }
 
 /** Home's line of numbers: each a status, and the tracker view of the same name. */
@@ -92,7 +97,7 @@ function Row({ icon, title, body, action }: { icon: ReactNode; title: string; bo
 /** Home is an inbox: what needs you first, a few quick actions, then recent runs. */
 export function Home(): JSX.Element {
   const status = useAppStatus()
-  const home = useData(() => api.home(), [], ['jobs', 'people', 'runs', 'settings', 'sites', 'email'])
+  const home = useData(() => api.home(), [], ['jobs', 'people', 'runs', 'settings', 'sites', 'email', 'funded'])
   const summary = home.data
   const run = status?.run
 

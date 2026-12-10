@@ -1,5 +1,6 @@
 import { z } from 'zod'
 
+import type { FundedMessageRow } from '../../shared/funded'
 import { GMAIL_PLAYBOOK } from '../../shared/playbooks'
 import type { Person, Status } from '../../shared/types'
 import { browserTools, guarded, refuse, REFUSE, say } from '../browser/tools'
@@ -21,6 +22,44 @@ function canMove(from: Status, to: Status): boolean {
   if (from === to || from === 'dead' || from === 'discarded' || from === 'rejected') return false
   if (to === 'rejected') return true
   return ORDER.indexOf(to) > ORDER.indexOf(from)
+}
+
+const DAY_MS = 86_400_000
+
+/** Emails to founders that are still waiting on an answer. */
+const awaitingEmails = (store: Store): FundedMessageRow[] => store.funded.awaiting().filter(message => message.channel === 'email' && message.state === 'sent')
+
+/** First emails with no reply after the user's number of days, and no follow-up written yet. */
+function followUpsDue(store: Store): FundedMessageRow[] {
+  const days = store.settings.funded().followUpDays
+  if (!days) return []
+  const before = Date.now() - days * DAY_MS
+  return awaitingEmails(store).filter(message => message.kind === 'first' && !!message.sent && Date.parse(message.sent) <= before && !store.funded.hasMessage(message.personId, 'follow-up'))
+}
+
+/** What the check is told about emails sent to founders: who is waiting on an answer, and which are due a follow-up. */
+function fundedLines(store: Store): string[] {
+  const waiting = awaitingEmails(store)
+  if (waiting.length === 0) return []
+  const due = followUpsDue(store)
+  const day = (at: string | null): string => (at ? at.slice(0, 10) : '')
+  return [
+    '',
+    'The user also wrote to people at startups that just raised money. These emails are still waiting on an answer (message id | startup | person | address | sent | subject):',
+    ...waiting.slice(0, 120).map(message => `${message.id} | ${message.company} | ${message.person} | ${message.to} | ${day(message.sent)} | ${message.subject}`),
+    '- Open any email from one of these people or addresses, any reply to one of these subjects, and any delivery failure that names one of these addresses (from Mail Delivery Subsystem or mailer-daemon: "Address not found", "Message not delivered", "Delivery Status Notification").',
+    '- A reply from the person, or from anyone at their startup answering that email, whatever it says: funded_reply, with a line on what they said.',
+    '- A delivery failure for one of the addresses: funded_bounce.',
+    '- An automatic out-of-office answer changes nothing.',
+    ...(due.length
+      ? [
+          '',
+          'Once every email is read, write one follow-up for each of these, which got no reply (message id | startup | person | sent). Skip any you just recorded a reply or a bounce for:',
+          ...due.slice(0, 20).map(message => `${message.id} | ${message.company} | ${message.person} | ${day(message.sent)}\n  Their first email:\n${message.body.split('\n').map(line => `    ${line}`).join('\n')}`),
+          '- write_follow_up for each: two or three plain sentences in the same voice, opening "Hi <first name>,". One new thing worth their time, drawn from the first email, or a short line that the offer to talk stands. No apology, no "just following up", no pressure, no sign-off (the app adds the user\'s own). It waits for the user\'s approval: nothing is sent.',
+        ]
+      : []),
+  ]
 }
 
 function system(store: Store, count: number): string {
@@ -49,6 +88,7 @@ function system(store: Store, count: number): string {
     '- LinkedIn\'s "[name] accepted your invitation": update_person. A message from someone saying they referred the user, or any other message from someone at a tracked company: note_job on that company\'s job, saying who wrote and what they said.',
     '- An email about a job the tracker does not have: leave it.',
     '- If you cannot tell which job an email is about, leave it.',
+    ...fundedLines(store),
     '',
     'Notes on Gmail:',
     ...GMAIL_PLAYBOOK.map(line => `- ${line}`),
@@ -75,7 +115,107 @@ function recordTools(ctx: RunContext, run: EmailRun): AnyTool[] {
   const matched = (email: Listed, about: { companyId: number | null; jobId?: number; personId?: number }): number =>
     store.emails.match({ gmailId: email.key, threadId: email.threadId, runId: ctx.runId, ref: refOf(email), ...about })
 
+  const firstNameOf = (name: string): string => name.trim().split(/\s+/)[0] ?? name
+
+  /** A message to a founder that an email is about: still waiting on its answer. */
+  const waitingMessage = (id: number): FundedMessageRow | string => {
+    const message = store.funded.message(id)
+    if (!message || message.channel !== 'email') return `There is no email ${id} to a founder.`
+    if (message.state !== 'sent') return `The email to ${message.person} is ${message.state}: nothing to record.`
+    return message
+  }
+
+  const fundedTools: AnyTool[] = awaitingEmails(store).length
+    ? [
+        defineTool(
+          'funded_reply',
+          'Record that someone at a funded startup answered an email the user sent them, from an email you read.',
+          { email: emailNumber, message_id: z.number().int().positive().describe('The id of the user\'s email it answers, from the list'), note: noteText },
+          ({ email: number, message_id, note }) =>
+            guarded(async () => {
+              const email = openedEmail(run, number)
+              if (typeof email === 'string') return refuse(email)
+              const message = waitingMessage(message_id)
+              if (typeof message === 'string') return refuse(message)
+              store.transaction(() => {
+                const emailId = matched(email, { companyId: message.companyId })
+                store.funded.markBack(message.id, 'replied', `${message.person} replied: ${note}`, { runId: ctx.runId, emailId })
+              })
+              ctx.count('replies')
+              ctx.changed('funded', 'email')
+              ctx.log('good', `${message.company}: ${message.person} replied`)
+              return say(`Recorded: ${message.person} at ${message.company} replied.`)
+            }),
+        ),
+        defineTool(
+          'funded_bounce',
+          'Record that an email the user sent to someone at a funded startup could not be delivered, from a delivery failure you read. The address is dropped.',
+          { email: emailNumber, message_id: z.number().int().positive().describe('The id of the user\'s email that bounced, from the list') },
+          ({ email: number, message_id }) =>
+            guarded(async () => {
+              const email = openedEmail(run, number)
+              if (typeof email === 'string') return refuse(email)
+              const message = waitingMessage(message_id)
+              if (typeof message === 'string') return refuse(message)
+              const person = store.funded.person(message.personId)
+              const viaLinkedIn = !!person?.linkedinUrl && store.settings.funded().noEmail === 'linkedin'
+              store.transaction(() => {
+                const emailId = matched(email, { companyId: message.companyId })
+                store.funded.markBack(message.id, 'bounced', `The email to ${message.person} bounced: ${message.to} is not their address`, { runId: ctx.runId, emailId })
+                store.funded.dropEmail(message.personId, `${message.to} bounced`)
+                // The wording was approved already: it goes on LinkedIn instead, with the next send.
+                if (viaLinkedIn) {
+                  const again = store.funded.addMessage({ personId: message.personId, kind: 'first', channel: 'linkedin', to: null, subject: '', body: message.body, facts: message.facts }, ctx.runId)
+                  store.funded.decide(again, 'approved')
+                }
+              })
+              ctx.count('bounced')
+              ctx.changed('funded', 'email')
+              ctx.log('warn', `${message.company}: the email to ${message.person} bounced`)
+              return say(`Recorded: the email to ${message.person} bounced.${viaLinkedIn ? ' Their message goes on LinkedIn with the next send.' : ''}`)
+            }),
+        ),
+        defineTool(
+          'write_follow_up',
+          'Write the one follow-up to a first email that got no reply. It waits for the user\'s approval: nothing is sent.',
+          {
+            message_id: z.number().int().positive().describe('The id of the first email, from the follow-up list'),
+            body: z.string().min(30).max(600).describe('Two or three plain sentences, from "Hi <first name>," on. No sign-off'),
+          },
+          ({ message_id, body }) =>
+            guarded(async () => {
+              const message = waitingMessage(message_id)
+              if (typeof message === 'string') return refuse(message)
+              if (!followUpsDue(store).some(one => one.id === message.id)) return refuse(`The email to ${message.person} is not due a follow-up.`)
+              if (!new RegExp(`^hi ${firstNameOf(message.person).toLowerCase().replace(/[^a-z]/g, '.')}\\b`, 'i').test(body.trim())) return refuse(`Open with "Hi ${firstNameOf(message.person)},".`)
+              if (/[—–→·]/.test(body)) return refuse('No em dashes, arrows or middots: use commas, colons and parentheses.')
+              const sign = store.settings.funded().signOff.trim()
+              const text = sign && !body.trim().endsWith(sign) ? `${body.trim()}\n\n${sign}` : body.trim()
+              store.transaction(() =>
+                store.funded.addMessage(
+                  {
+                    personId: message.personId,
+                    kind: 'follow-up',
+                    channel: 'email',
+                    to: message.to,
+                    subject: /^re:/i.test(message.subject) ? message.subject : `Re: ${message.subject}`,
+                    body: text,
+                    facts: [{ text: `Your first email, sent ${message.sent ? message.sent.slice(0, 10) : 'earlier'}`, source: 'Funded' }],
+                  },
+                  ctx.runId,
+                ),
+              )
+              ctx.count('follow-ups')
+              ctx.changed('funded')
+              ctx.log('step', `${message.company}: follow-up to ${message.person} written`)
+              return say(`Kept for the user's review: a follow-up to ${message.person}.`)
+            }),
+        ),
+      ]
+    : []
+
   return [
+    ...fundedTools,
     defineTool(
       'move_job',
       'Move a job to a new status because of an email you read. Forward only, except a rejection; the note goes on the job with the email it came from.',
@@ -165,6 +305,25 @@ function recordTools(ctx: RunContext, run: EmailRun): AnyTool[] {
   ]
 }
 
+/**
+ * Closes the startups that never wrote back: every email there went, the
+ * follow-up too, and the user's number of days has passed since the last one.
+ */
+function closeUnanswered(store: Store, runId: number): void {
+  const days = store.settings.funded().followUpDays
+  if (!days) return
+  const before = Date.now() - days * DAY_MS
+  const byCompany = new Map<number, FundedMessageRow[]>()
+  for (const message of store.funded.awaiting()) byCompany.set(message.companyId, [...(byCompany.get(message.companyId) ?? []), message])
+  for (const [companyId, messages] of byCompany) {
+    const isQuiet = messages.every(message => message.state === 'sent' && !!message.sent && Date.parse(message.sent) <= before)
+    const followedUp = messages.some(message => message.kind === 'follow-up')
+    if (isQuiet && followedUp && store.funded.row(companyId)?.stage === 'sent' && !store.funded.review().some(message => message.companyId === companyId)) {
+      store.funded.close(companyId, 'Closed: no reply to the follow-up', runId)
+    }
+  }
+}
+
 export function emailSpec(store: Store, count: number): FlowSpec<z.infer<typeof Output>> {
   const run = newEmailRun()
   return {
@@ -184,6 +343,7 @@ export function emailSpec(store: Store, count: number): FlowSpec<z.infer<typeof 
     finish: (answer, ctx) => {
       // Everything listed is seen, opened or not, so the next check reads only what is new.
       store.emails.markSeen([...run.listed.values()].map(email => ({ gmailId: email.key, threadId: email.threadId })), ctx.runId)
+      closeUnanswered(store, ctx.runId)
       const changes = store.activity.forEmailRun(ctx.runId)
       const moved = changes.filter(row => row.kind === 'status' && row.fromState !== row.toState).length
       const people = changes.filter(row => row.kind === 'connected').length
