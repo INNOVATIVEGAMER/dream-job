@@ -50,7 +50,7 @@ import {
   ToolbarButton,
   ToolbarSeparator,
 } from '../ui/nx'
-import { FundedReview } from './FundedReview'
+import { FundedReview, SendApproved } from './FundedReview'
 
 const HOVER = 'nx:opacity-0 nx:group-hover:opacity-100 nx:focus-within:opacity-100 nx:transition-opacity'
 
@@ -86,7 +86,6 @@ function FundedRail({ stage, counts, children }: { stage: FundedStage; counts: F
         type="button"
         aria-current={isOn ? 'page' : undefined}
         className={`nx:relative nx:flex nx:items-center nx:gap-2 nx:h-9 nx:px-2 nx:border-0 nx:rounded-md nx:cursor-pointer nx:text-left nx:typography-label-default ${look}`}
-        // To review is a screen of its own: each email, one at a time.
         onClick={() => go(`/funded/${one}`)}
       >
         <span aria-hidden="true" className="nx:flex nx:w-4 nx:shrink-0 nx:justify-center">
@@ -247,7 +246,7 @@ const LAST_STAGE_KEY = 'dream-job:funded-stage'
 function lastStage(): FundedStage {
   try {
     const saved = localStorage.getItem(LAST_STAGE_KEY) ?? undefined
-    return isFundedStage(saved) && saved !== 'review' ? saved : 'shortlisted'
+    return isFundedStage(saved) ? saved : 'shortlisted'
   } catch {
     return 'shortlisted'
   }
@@ -278,9 +277,8 @@ function savedFilters(): { filters: FundedFilters; search: string } {
   }
 }
 
-/** Funded, by its address: the review screen, or the page on one stage. */
+/** Funded, by its address: the page on one stage, the one last open when the address names none. */
 export function FundedRoute({ part }: { part?: string }): JSX.Element {
-  if (part === 'review') return <FundedReview />
   return <Funded stage={isFundedStage(part) ? part : lastStage()} />
 }
 
@@ -297,6 +295,9 @@ function Funded({ stage }: { stage: FundedStage }): JSX.Element {
   const query: FundedQuery = { ...filters, stage, search }
   const list = useData(() => api.funded.list(query), [JSON.stringify(query)], ['funded'])
   const data = list.data
+  // To review shows each email written, not a row for each startup.
+  const isReview = stage === 'review'
+  const review = useData(() => (isReview ? api.funded.review() : Promise.resolve([] as FundedMessageRow[])), [isReview], ['funded'])
 
   useEffect(() => {
     try {
@@ -320,7 +321,10 @@ function Funded({ stage }: { stage: FundedStage }): JSX.Element {
   const messages = data?.messages ?? []
   const isOut = stage === 'sent' || stage === 'replied'
   const canPick = stage === 'shortlisted'
-  const isEmpty = isOut ? messages.length === 0 : rows.length === 0
+  // The emails of the startups the filters and the search let through.
+  const emails = (review.data ?? []).filter(message => rows.some(row => row.companyId === message.companyId))
+  const approved = (review.data ?? []).filter(message => message.state === 'approved').length
+  const isEmpty = isReview ? emails.length === 0 : isOut ? messages.length === 0 : rows.length === 0
   const here = picked.filter(id => rows.some(row => row.companyId === id))
   const pick = (ids: number[], on: boolean): void => setPicked(current => (on ? [...new Set([...current, ...ids])] : current.filter(id => !ids.includes(id))))
   const total = data ? plural(FUNDED_PIPELINE.reduce((sum, one) => sum + (one === 'review' ? 0 : data.counts[one]), 0), 'startup') : undefined
@@ -429,6 +433,7 @@ function Funded({ stage }: { stage: FundedStage }): JSX.Element {
           <Button variant="outline" size="sm" startIcon={<MagnifyingGlassIcon />} onClick={() => go('/hunt/funded')}>
             New funding hunt
           </Button>
+          {isReview && <SendApproved approved={approved} sendsItself={settings.data?.funded.sendFromGmail ?? false} />}
         </>
       }
     >
@@ -436,7 +441,7 @@ function Funded({ stage }: { stage: FundedStage }): JSX.Element {
         <FundedRail stage={stage} counts={data?.counts}>
           <RailFilters filters={railFilters} />
         </FundedRail>
-        <div className="nx:flex-1 nx:min-w-0">
+        <div className="nx:flex nx:flex-col nx:flex-1 nx:min-w-0">
           <div className="nx:flex nx:flex-wrap nx:items-center nx:justify-between nx:gap-3 nx:px-4 nx:py-2">
             <div className="nx:flex nx:items-baseline nx:gap-2 nx:min-w-0">
               <span className="nx:typography-label-default">{FUNDED_STAGE_NAMES[stage]}</span>
@@ -452,96 +457,101 @@ function Funded({ stage }: { stage: FundedStage }): JSX.Element {
             </div>
           </div>
 
-          <div className="nx:px-2 nx:pb-24">
-            {list.error && <ErrorNote text={list.error} />}
-            {!data ? (
-              <div className="nx:p-4">
-                <Loading />
-              </div>
-            ) : isEmpty ? (
-              <div className="nx:p-8">
-                <EmptyState>
-                  <EmptyStateHeader>
-                    <EmptyStateTitle>{isFiltered ? 'Nothing matches' : EMPTY[stage].title}</EmptyStateTitle>
-                    <EmptyStateDescription>{isFiltered ? 'Try another search, or take a filter off.' : EMPTY[stage].text}</EmptyStateDescription>
-                  </EmptyStateHeader>
-                  {stage === 'shortlisted' && !isFiltered && <Button onClick={() => go('/hunt/funded')}>Start a funding hunt</Button>}
-                </EmptyState>
-              </div>
-            ) : stage === 'ruled-out' ? (
-              <RuledOutTable rows={rows} />
-            ) : isOut ? (
-              <SentTable messages={messages} />
-            ) : (
-              <Table aria-label={`${FUNDED_STAGE_NAMES[stage]} startups`} density="compact">
-                <TableHeader>
-                  <TableRow>
-                    {canPick && (
-                      <TableSelectionHead>
-                        <Checkbox
-                          aria-label="Pick every startup at this stage"
-                          checked={here.length === 0 ? false : here.length === rows.length ? true : 'indeterminate'}
-                          onCheckedChange={on => pick(rows.map(row => row.companyId), on === true)}
-                        />
-                      </TableSelectionHead>
-                    )}
-                    <TableHead className="nx:w-0 nx:pe-0">
-                      <Hidden>Star</Hidden>
-                    </TableHead>
-                    <TableHead>Startup</TableHead>
-                    <TableHead>Raised</TableHead>
-                    <TableHead>Where</TableHead>
-                    <TableHead>Open roles</TableHead>
-                    <TableHead className="nx:text-end">Score</TableHead>
-                    <TableHead>Announced</TableHead>
-                    {stage === 'closed' && (
-                      <TableHead>
-                        <Hidden>Reopen</Hidden>
+          {isReview && data && review.data && !isEmpty ? (
+            <FundedReview messages={emails} resumeName={settings.data?.funded.attachResume ? (settings.data.resume?.fileName ?? null) : null} />
+          ) : (
+            <div className="nx:px-2 nx:pb-24">
+              {list.error && <ErrorNote text={list.error} />}
+              {review.error && <ErrorNote text={review.error} />}
+              {!data || (isReview && !review.data) ? (
+                <div className="nx:p-4">
+                  <Loading />
+                </div>
+              ) : isEmpty ? (
+                <div className="nx:p-8">
+                  <EmptyState>
+                    <EmptyStateHeader>
+                      <EmptyStateTitle>{isFiltered ? 'Nothing matches' : EMPTY[stage].title}</EmptyStateTitle>
+                      <EmptyStateDescription>{isFiltered ? 'Try another search, or take a filter off.' : EMPTY[stage].text}</EmptyStateDescription>
+                    </EmptyStateHeader>
+                    {stage === 'shortlisted' && !isFiltered && <Button onClick={() => go('/hunt/funded')}>Start a funding hunt</Button>}
+                  </EmptyState>
+                </div>
+              ) : stage === 'ruled-out' ? (
+                <RuledOutTable rows={rows} />
+              ) : isOut ? (
+                <SentTable messages={messages} />
+              ) : (
+                <Table aria-label={`${FUNDED_STAGE_NAMES[stage]} startups`} density="compact">
+                  <TableHeader>
+                    <TableRow>
+                      {canPick && (
+                        <TableSelectionHead>
+                          <Checkbox
+                            aria-label="Pick every startup at this stage"
+                            checked={here.length === 0 ? false : here.length === rows.length ? true : 'indeterminate'}
+                            onCheckedChange={on => pick(rows.map(row => row.companyId), on === true)}
+                          />
+                        </TableSelectionHead>
+                      )}
+                      <TableHead className="nx:w-0 nx:pe-0">
+                        <Hidden>Star</Hidden>
                       </TableHead>
-                    )}
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {rows.map(row => {
-                    const isPicked = picked.includes(row.companyId)
-                    return (
-                      <TableRow key={row.companyId} className="nx:group" data-state={isPicked ? 'selected' : undefined}>
-                        {canPick && (
-                          <TableSelectionCell>
-                            <Checkbox aria-label={`Pick ${row.name}`} checked={isPicked} onCheckedChange={on => pick([row.companyId], on === true)} />
-                          </TableSelectionCell>
-                        )}
-                        <TableCell className="nx:w-0 nx:pe-0">
-                          <StarButton row={row} />
-                        </TableCell>
-                        <TableCell>
-                          <StartupName companyId={row.companyId} name={row.name} />
-                        </TableCell>
-                        <TableCell className="nx:typography-body-small nx:whitespace-nowrap">{roundText(row)}</TableCell>
-                        <TableCell className="nx:typography-body-small">
-                          <OneLine text={row.location} width="nx:max-w-[260px]" />
-                        </TableCell>
-                        <TableCell className={`nx:typography-body-small ${/fit/i.test(row.roles) && !/none fit/i.test(row.roles) ? '' : 'nx:text-muted-foreground'}`}>
-                          <OneLine text={row.roles} width="nx:max-w-[200px]" />
-                        </TableCell>
-                        <TableCell className="nx:text-end nx:tabular-nums nx:typography-body-small">{row.score ?? ''}</TableCell>
-                        <TableCell className="nx:typography-body-small nx:text-muted-foreground nx:tabular-nums nx:whitespace-nowrap">{day(row.announced)}</TableCell>
-                        {stage === 'closed' && (
-                          <TableCell className="nx:text-end">
-                            <div className={HOVER}>
-                              <Button variant="outline" size="sm" startIcon={<ArrowCounterClockwiseIcon />} onClick={() => void attempt(() => api.funded.setStage([row.companyId], 'shortlisted'), 'Reopened')}>
-                                Reopen
-                              </Button>
-                            </div>
+                      <TableHead>Startup</TableHead>
+                      <TableHead>Raised</TableHead>
+                      <TableHead>Where</TableHead>
+                      <TableHead>Open roles</TableHead>
+                      <TableHead className="nx:text-end">Score</TableHead>
+                      <TableHead>Announced</TableHead>
+                      {stage === 'closed' && (
+                        <TableHead>
+                          <Hidden>Reopen</Hidden>
+                        </TableHead>
+                      )}
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {rows.map(row => {
+                      const isPicked = picked.includes(row.companyId)
+                      return (
+                        <TableRow key={row.companyId} className="nx:group" data-state={isPicked ? 'selected' : undefined}>
+                          {canPick && (
+                            <TableSelectionCell>
+                              <Checkbox aria-label={`Pick ${row.name}`} checked={isPicked} onCheckedChange={on => pick([row.companyId], on === true)} />
+                            </TableSelectionCell>
+                          )}
+                          <TableCell className="nx:w-0 nx:pe-0">
+                            <StarButton row={row} />
                           </TableCell>
-                        )}
-                      </TableRow>
-                    )
-                  })}
-                </TableBody>
-              </Table>
-            )}
-          </div>
+                          <TableCell>
+                            <StartupName companyId={row.companyId} name={row.name} />
+                          </TableCell>
+                          <TableCell className="nx:typography-body-small nx:whitespace-nowrap">{roundText(row)}</TableCell>
+                          <TableCell className="nx:typography-body-small">
+                            <OneLine text={row.location} width="nx:max-w-[260px]" />
+                          </TableCell>
+                          <TableCell className={`nx:typography-body-small ${/fit/i.test(row.roles) && !/none fit/i.test(row.roles) ? '' : 'nx:text-muted-foreground'}`}>
+                            <OneLine text={row.roles} width="nx:max-w-[200px]" />
+                          </TableCell>
+                          <TableCell className="nx:text-end nx:tabular-nums nx:typography-body-small">{row.score ?? ''}</TableCell>
+                          <TableCell className="nx:typography-body-small nx:text-muted-foreground nx:tabular-nums nx:whitespace-nowrap">{day(row.announced)}</TableCell>
+                          {stage === 'closed' && (
+                            <TableCell className="nx:text-end">
+                              <div className={HOVER}>
+                                <Button variant="outline" size="sm" startIcon={<ArrowCounterClockwiseIcon />} onClick={() => void attempt(() => api.funded.setStage([row.companyId], 'shortlisted'), 'Reopened')}>
+                                  Reopen
+                                </Button>
+                              </div>
+                            </TableCell>
+                          )}
+                        </TableRow>
+                      )
+                    })}
+                  </TableBody>
+                </Table>
+              )}
+            </div>
+          )}
         </div>
       </div>
 

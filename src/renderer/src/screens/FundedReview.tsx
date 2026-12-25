@@ -6,11 +6,10 @@ import { ArrowCounterClockwiseIcon, ArrowSquareOutIcon, CheckCircleIcon, CheckIc
 import { EMAIL_SOURCE_NAMES } from '../../../shared/funded'
 import type { FundedMessageRow } from '../../../shared/funded'
 import { api } from '../lib/api'
-import { useData } from '../lib/data'
-import { initials, plural } from '../lib/format'
+import { initials } from '../lib/format'
 import { go } from '../lib/router'
 import { useAppStatus } from '../lib/status'
-import { attempt, ErrorNote, Group, Loading, Page } from '../ui/common'
+import { attempt, Group } from '../ui/common'
 import {
   Attachment,
   AttachmentContent,
@@ -21,10 +20,6 @@ import {
   AvatarFallback,
   Badge,
   Button,
-  EmptyState,
-  EmptyStateDescription,
-  EmptyStateHeader,
-  EmptyStateTitle,
   Field,
   FieldGroup,
   FieldLabel,
@@ -231,81 +226,64 @@ function Draft({ message, resumeName, onNext }: { message: FundedMessageRow; res
   )
 }
 
-/** Every message written and not yet sent: read each, change what you like, approve or skip, then send what you approved. */
-export function FundedReview(): JSX.Element {
+/** Sends what the user approved: the Funded page's button while To review is open. */
+export function SendApproved({ approved, sendsItself }: { approved: number; sendsItself: boolean }): JSX.Element {
   const status = useAppStatus()
-  const review = useData(() => api.funded.review(), [], ['funded'])
-  const settings = useData(() => api.settings.get(), [], ['settings'])
+  const isBusy = status?.run?.status === 'running' || status?.run?.status === 'waiting'
+  const send = async (): Promise<void> => {
+    if (await attempt(() => api.flows.sendApproved())) go('/run')
+  }
+  return (
+    <Button
+      size="sm"
+      startIcon={<PaperPlaneTiltIcon />}
+      disabled={isBusy || approved === 0}
+      title={isBusy ? 'Another run is going.' : sendsItself ? undefined : 'Send from Gmail is off: each email is filled in and handed to you to send.'}
+      onClick={() => void send()}
+    >
+      {approved ? `Send ${approved} approved` : 'Send approved'}
+    </Button>
+  )
+}
+
+/**
+ * The Funded page under To review: every message written and not yet sent in
+ * a list, and the one picked beside it, yours to change, approve or skip.
+ * Nothing when there is none to show: the page says so itself.
+ */
+export function FundedReview({ messages, resumeName }: { messages: FundedMessageRow[]; resumeName: string | null }): JSX.Element | null {
   const [picked, setPicked] = useState<number | null>(null)
-  const messages = review.data ?? []
   const drafts = messages.filter(message => message.state === 'draft')
   const approved = messages.filter(message => message.state === 'approved')
   const current = messages.find(message => message.id === picked) ?? drafts[0] ?? approved[0] ?? null
-  const isBusy = status?.run?.status === 'running' || status?.run?.status === 'waiting'
 
   // The one on screen stays picked while the list reloads; when it leaves the list, the next to review takes its place.
   useEffect(() => {
-    if (picked !== null && review.data && !review.data.some(message => message.id === picked)) setPicked(null)
-  }, [picked, review.data])
+    if (picked !== null && !messages.some(message => message.id === picked)) setPicked(null)
+  }, [picked, messages])
 
   const next = (): void => {
     const rest = drafts.filter(message => message.id !== current?.id)
     setPicked(rest[0]?.id ?? null)
   }
-  const send = async (): Promise<void> => {
-    if (await attempt(() => api.flows.sendApproved())) go('/run')
-  }
-  const resumeName = settings.data?.funded.attachResume ? (settings.data.resume?.fileName ?? null) : null
 
+  if (!current) return null
   return (
-    <Page
-      title="To review"
-      crumbs={[{ label: 'Funded', to: '/funded/shortlisted' }]}
-      layout="bare"
-      actions={
-        <Button size="sm" startIcon={<PaperPlaneTiltIcon />} disabled={isBusy || approved.length === 0} title={isBusy ? 'Another run is going.' : settings.data?.funded.sendFromGmail ? undefined : 'Send from Gmail is off: each email is filled in and handed to you to send.'} onClick={() => void send()}>
-          {approved.length ? `Send ${approved.length} approved` : 'Send approved'}
-        </Button>
-      }
-    >
-      {review.error && (
-        <div className="nx:p-4">
-          <ErrorNote text={review.error} />
-        </div>
-      )}
-      {!review.data ? (
-        <div className="nx:p-6">
-          <Loading />
-        </div>
-      ) : !current ? (
-        <div className="nx:p-8">
-          <EmptyState>
-            <EmptyStateHeader>
-              <EmptyStateTitle>Nothing to review</EmptyStateTitle>
-              <EmptyStateDescription>Pick shortlisted startups, then Find people and write emails.</EmptyStateDescription>
-            </EmptyStateHeader>
-            <Button onClick={() => go('/funded/shortlisted')}>Open Shortlisted</Button>
-          </EmptyState>
-        </div>
-      ) : (
-        <div className="nx:flex nx:flex-1 nx:items-stretch nx:min-h-0">
-          <nav aria-label="Emails written" className="nx:w-[300px] nx:shrink-0 nx:box-border nx:border-r-default nx:border-border-default nx:px-2 nx:py-3 nx:flex nx:flex-col nx:gap-[2px]">
-            {drafts.length > 0 && <span className="nx:typography-label-small nx:text-muted-foreground nx:px-2 nx:py-1">To review {drafts.length}</span>}
-            {drafts.map(message => (
-              <ListItem key={message.id} message={message} isOn={message.id === current.id} onPick={() => setPicked(message.id)} />
-            ))}
-            {drafts.length > 0 && approved.length > 0 && <div aria-hidden="true" className="nx:h-px nx:mx-2 nx:my-3 nx:bg-border-default" />}
-            {approved.length > 0 && <span className="nx:typography-label-small nx:text-muted-foreground nx:px-2 nx:py-1">Approved {approved.length}</span>}
-            {approved.map(message => (
-              <ListItem key={message.id} message={message} isOn={message.id === current.id} onPick={() => setPicked(message.id)} />
-            ))}
-            <span className="nx:typography-body-small nx:text-muted-foreground nx:mt-auto nx:px-2 nx:pt-4">{plural(messages.length, 'message')}</span>
-          </nav>
-          <div className="nx:flex-1 nx:min-w-0 nx:px-10 nx:py-8">
-            <Draft key={`${current.id}-${current.state}`} message={current} resumeName={resumeName} onNext={next} />
-          </div>
-        </div>
-      )}
-    </Page>
+    <div className="nx:flex nx:flex-1 nx:items-stretch nx:min-h-0 nx:border-t-default nx:border-border-default">
+      <nav aria-label="Emails written" className="nx:w-[240px] nx:shrink-0 nx:box-border nx:border-r-default nx:border-border-default nx:px-2 nx:py-3 nx:flex nx:flex-col nx:gap-[2px]">
+        {drafts.length > 0 && <span className="nx:typography-label-small nx:text-muted-foreground nx:px-2 nx:py-1">To review {drafts.length}</span>}
+        {drafts.map(message => (
+          <ListItem key={message.id} message={message} isOn={message.id === current.id} onPick={() => setPicked(message.id)} />
+        ))}
+        {drafts.length > 0 && approved.length > 0 && <div aria-hidden="true" className="nx:h-px nx:mx-2 nx:my-3 nx:bg-border-default" />}
+        {approved.length > 0 && <span className="nx:typography-label-small nx:text-muted-foreground nx:px-2 nx:py-1">Approved {approved.length}</span>}
+        {approved.map(message => (
+          <ListItem key={message.id} message={message} isOn={message.id === current.id} onPick={() => setPicked(message.id)} />
+        ))}
+      </nav>
+      <div className="nx:flex-1 nx:min-w-0 nx:px-8 nx:py-6">
+        <Draft key={`${current.id}-${current.state}`} message={current} resumeName={resumeName} onNext={next} />
+      </div>
+    </div>
   )
 }
