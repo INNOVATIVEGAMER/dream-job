@@ -31,7 +31,7 @@ import {
 
 import { GMAIL_PLAYBOOK, PLAYBOOKS } from '../../../../shared/playbooks'
 import { profileExperience } from '../../../../shared/profile'
-import { fillTemplate } from '../../../../shared/referral'
+import { fillTemplate, isTemplateValid, SLOTS } from '../../../../shared/referral'
 import type { TemplateValues } from '../../../../shared/referral'
 import { DEFAULT_MODEL, EMAIL_COUNTS, GMAIL_TOOLS, isSignInSite, PORTAL_NAMES, PORTAL_TOOL_GROUP_NAMES, PORTAL_TOOLS, PORTALS, SIGN_IN_SITES, SITE_NAMES } from '../../../../shared/types'
 import type { EmailCount, EmailSettings, FormAnswer, Portal, PortalSetting, Preferences, Profile, Settings as SettingsValue, SignInSite, SiteState } from '../../../../shared/types'
@@ -495,11 +495,6 @@ function PreferencesSection({ settings }: { settings: SettingsValue }): JSX.Elem
   )
 }
 
-const SLOTS = ['{name}', '{role}', '{company}', '{job id}', '{job link}'] as const
-
-/** The main process refuses anything in braces but the five slots. */
-const isTemplateValid = (template: string): boolean => (template.match(/\{[^}]*\}/g) ?? []).every(slot => (SLOTS as readonly string[]).includes(slot))
-
 /** Two made-up asks the previews fill: a job whose posting shows the company's own ID, and one that doesn't. */
 const SAMPLES: { title: string; values: TemplateValues }[] = [
   {
@@ -565,7 +560,7 @@ function MessageSection({ settings }: { settings: SettingsValue }): JSX.Element 
           onChange={event => setTemplate(event.target.value)}
         />
         {!isTemplateValid(template) && (
-          <span className="nx:typography-body-small nx:text-error-subtle-foreground">Only the five slots below can be in braces. Not saved until then.</span>
+          <span className="nx:typography-body-small nx:text-error-subtle-foreground">Only the slots below can be in braces. Not saved until then.</span>
         )}
         {isSending && <span className="nx:typography-body-small nx:text-muted-foreground">Locked while referral messages are going out.</span>}
         <div className="nx:flex nx:flex-wrap nx:items-center nx:gap-2">

@@ -5,14 +5,18 @@
 
 export type TemplateValues = { name: string; role: string; company: string; jobId: string; jobLink: string }
 
-const SLOTS = /\{name\}|\{role\}|\{company\}|\{job id\}|\{job link\}/g
+/** The slots the message may hold: what Settings offers, what a save accepts, and what is filled for each person. */
+export const SLOTS = ['{name}', '{role}', '{company}', '{job id}', '{job link}'] as const
+
+/** Whether a template holds nothing in braces but the slots. */
+export const isTemplateValid = (template: string): boolean => (template.match(/\{[^}]*\}/g) ?? []).every(slot => (SLOTS as readonly string[]).includes(slot))
 
 /**
  * Fills the slots. A line holding {job id} drops out when the job has no id;
  * any other slot left empty is refused, so a message never goes out with a gap.
  */
 export function fillTemplate(template: string, values: TemplateValues): string {
-  const filled: Record<string, string> = {
+  const filled: Record<(typeof SLOTS)[number], string> = {
     '{name}': values.name.trim(),
     '{role}': values.role.trim(),
     '{company}': values.company.trim(),
@@ -24,7 +28,7 @@ export function fillTemplate(template: string, values: TemplateValues): string {
   for (const [slot, value] of Object.entries(filled)) {
     if (kept.includes(slot) && !value) throw new Error(`The message needs ${slot}, and there is none for this person.`)
   }
-  return kept.replace(SLOTS, slot => filled[slot] ?? slot)
+  return kept.replace(/\{[^}]*\}/g, slot => (filled as Record<string, string>)[slot] ?? slot)
 }
 
 /**

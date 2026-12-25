@@ -4,6 +4,7 @@ import { z } from 'zod'
 
 import { DEFAULT_FUNDED, FUNDING_WINDOWS, ROUNDS } from '../../shared/funded'
 import type { FundedSettings } from '../../shared/funded'
+import { isTemplateValid, SLOTS } from '../../shared/referral'
 import { CURRENCIES, DEFAULT_MODEL, EMAIL_COUNTS, GMAIL_TOOLS, HUNT_WINDOWS, PAY_PERIODS, PORTAL_TOOLS, PORTALS } from '../../shared/types'
 import type {
   EmailSettings,
@@ -75,16 +76,12 @@ export const ProfileSchema = z.object({
   never: z.string().max(4_000),
 })
 
-/** The four slots the approved message may hold. Anything else in braces is refused. */
-export const SLOTS = ['{name}', '{role}', '{company}', '{job link}'] as const
-
 export const ReferralSchema = z.object({
   template: z
     .string()
     .max(4_000)
-    .refine(value => (value.match(/\{[^}]*\}/g) ?? []).every(slot => (SLOTS as readonly string[]).includes(slot)), {
-      message: 'The message may only use the slots {name}, {role}, {company} and {job link}.',
-    }),
+    // Anything in braces but the slots is refused.
+    .refine(isTemplateValid, { message: `The message may only use the slots ${SLOTS.join(', ')}.` }),
   attachResume: z.boolean(),
 })
 

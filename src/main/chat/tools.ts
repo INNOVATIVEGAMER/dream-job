@@ -1,6 +1,7 @@
 import { z } from 'zod'
 
 import { cleanLink } from '../../shared/links'
+import { SLOTS } from '../../shared/referral'
 import {
   EMAIL_COUNTS,
   EMPLOYERS,
@@ -452,7 +453,7 @@ function editTools(deps: ChatToolDeps): AnyTool[] {
     ),
     defineTool(
       'update_referral_message',
-      'Change the saved referral message, sent word for word, or whether it attaches the resume. Slots allowed: {name}, {role}, {company}, {job link}. The user confirms on a card first.',
+      `Change the saved referral message, sent word for word, or whether it attaches the resume. Slots allowed: ${SLOTS.join(', ')}. A line with {job id} is left out when the job has no ID. The user confirms on a card first.`,
       { template: z.string().max(4000).optional(), attach_resume: z.boolean().optional() },
       ({ template, attach_resume }) =>
         guarded(async () => {
