@@ -1,10 +1,10 @@
 import { z } from 'zod'
 
 import type { HuntWindow } from '../../shared/types'
-import { sentNow } from '../browser/tools'
+import { readPage, sentNow } from '../browser/tools'
 import type { ApplyRecord } from '../browser/tools'
 import type { AnyTool, RunContext } from '../runs/engine'
-import { isKnown, markSite, portalTool, refuse, say, SCROLL_TO_END, sleep, waitFor } from './common'
+import { clickPoint, isKnown, markSite, portalTool, refuse, say, SCROLL_TO_END, sleep, waitFor } from './common'
 import type { OnRead } from './common'
 
 /*
@@ -113,6 +113,16 @@ const JOB_SCRIPT = String.raw`(() => {
   };
 })()`
 
+/** The posting's own Apply button, by its words. */
+const APPLY_BUTTON = String.raw`(() => {
+  const shown = e => { const b = e.getBoundingClientRect(); return b.width > 0 && b.height > 0 && !e.disabled; };
+  const b = [...document.querySelectorAll('button, a, [role="button"]')].filter(shown).find(e => /^(fast apply|easy apply|quick apply|apply now|apply)( (to|for) this (job|role))?$/i.test((e.innerText || '').replace(/\s+/g, ' ').trim()));
+  if (!b) return { none: true };
+  b.scrollIntoView({ behavior: 'instant', block: 'center' });
+  const box = b.getBoundingClientRect();
+  return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+})()`
+
 const WINDOW_DAYS: Record<HuntWindow, number> = { day: 1, week: 7, month: 31 }
 
 function ageInDays(age: string): number | null {
@@ -161,7 +171,7 @@ function formatPosting(posting: Posting, url: string): string {
 
 /**
  * Weekday's tools for a flow. The hunt gets search_jobs and read_job; apply
- * gets read_job and apply, which hands the Apply press to the user.
+ * gets read_job and apply, which presses Apply and checks it went through.
  */
 export function weekdayTools(ctx: RunContext, options: { hunt?: { window: HuntWindow; onSearch: (search: string | null, postings: string[]) => void }; apply?: ApplyRecord; onRead?: OnRead }): AnyTool[] {
   const tools: AnyTool[] = []
@@ -253,7 +263,7 @@ export function weekdayTools(ctx: RunContext, options: { hunt?: { window: HuntWi
         ctx,
         'weekday',
         'apply',
-        "Apply to a Weekday job on Weekday. Weekday can send in a single press, so this hands that press to the user in Chrome, then checks the posting shows as applied. A job that applies on the company's site is applied to there instead.",
+        "Apply to a Weekday job on Weekday. This presses Apply, then checks the posting shows as applied. A job that applies on the company's site is applied to there instead.",
         { link: z.string().max(300) },
         async ({ link }) => {
           const url = postingUrl(link)
@@ -262,13 +272,16 @@ export function weekdayTools(ctx: RunContext, options: { hunt?: { window: HuntWi
           if (!posting.found || !posting.accepting) return refuse('Weekday says this posting no longer takes applications. Finish with outcome "closed".')
           if (posting.applied) return refuse('Weekday shows this posting as already applied to. Finish with outcome "already-applied".')
           if (posting.external) return refuse(`This job applies on the company's site: open_page ${posting.externalUrl ?? 'its link from read_job'} and apply there.`)
-          await ctx.chrome.bringToFront()
-          ctx.log('warn', 'Handing the Weekday Apply press to you')
-          const reply = await ctx.ask({ kind: 'handover', reason: 'Press Apply on this Weekday posting in Chrome and answer anything it asks, then come back and press Continue.', what: 'other' })
-          if (reply.kind !== 'resume') return refuse('The user stopped the run. Finish now without doing anything more.')
-          const after = await openPosting(ctx, url)
-          if (!after.applied) return refuse('Weekday does not show this posting as applied. Read the page to see what happened, or finish with outcome "not-applied".')
-          record.sent = sentNow(ctx, 'weekday', true)
+          const button = await ctx.chrome.evaluate<{ x?: number; y?: number; none?: boolean }>(APPLY_BUTTON)
+          if (button.none) return refuse(`There is no Apply button on this posting. Call hand_to_user with what "other". The page shows:\n${await readPage(ctx, 'auto', 2000)}`)
+          if (ctx.stopped()) return refuse('The run was stopped. Finish now without doing anything more.')
+          await ctx.chrome.allowSubmit()
+          await clickPoint(ctx, button)
+          await ctx.chrome.settle(3000)
+          const asks = await readPage(ctx, 'auto', 3000)
+          const pressed = await openPosting(ctx, url)
+          if (!pressed.applied) return refuse(`Weekday does not show it as applied yet. After Apply was pressed, the page showed:\n${asks}\nIf that is a form, open the posting, press Apply again with click if it lets you, fill it and send it with submit_form. Otherwise call hand_to_user with what "other".`)
+          record.sent = sentNow(ctx, 'weekday', false)
           ctx.log('good', 'Applied on Weekday')
           return say('Applied: Weekday shows it as applied. Finish with outcome "applied".')
         },

@@ -1,4 +1,4 @@
-import { answerOf, isPending, sameAnswer } from '../../shared/form'
+import { isPending, sameAnswer } from '../../shared/form'
 import type { ApplicationForm, FormField } from '../../shared/types'
 import { setField } from './actions'
 import type { PageDriver } from './chrome'
@@ -65,8 +65,8 @@ export class LiveForm {
   private title = ''
   private page = 0
   private sent: string | null = null
-  /** What the form held when the user approved sending it. */
-  private approved: string | null = null
+  /** The sets of empty required questions Claude was already sent back for. */
+  private readonly toldMissing = new Set<string>()
   /** Reads and writes take their turn in the tab. */
   private turn: Promise<unknown> = Promise.resolve()
   private pushed = ''
@@ -207,14 +207,13 @@ export class LiveForm {
     ].join('\n')
   }
 
-  /** Whether the form still holds exactly what the user approved, with nothing of theirs left to set. */
-  isApproved(): boolean {
-    return this.approved !== null && !this.fields.some(isPending) && this.approved === this.signature()
-  }
-
-  /** The user approved sending the form as it stands, their own answers included. */
-  approve(): void {
-    this.approved = this.signature()
+  /** The required questions the page shows empty, as Claude is to hear of them: each set of them once, null after that or when there are none. */
+  missing(): string[] | null {
+    const empty = this.fields.filter(field => field.isRequired && field.isOnPage && !field.isReadOnly && field.kind !== 'checkbox' && !field.value.trim())
+    const key = empty.map(field => field.key).join('|')
+    if (!empty.length || this.toldMissing.has(key)) return null
+    this.toldMissing.add(key)
+    return empty.map(field => field.label)
   }
 
   /** The application went out: the form stays as it was sent, whatever the page shows next. */
@@ -256,10 +255,6 @@ export class LiveForm {
     return isPending(field) && field.isOnPage && !field.isReadOnly && field.kind !== 'file' && field.tries < MAX_TRIES
   }
 
-  private signature(): string {
-    return JSON.stringify(this.fields.map(field => [field.key, answerOf(field).replace(/\s+/g, ' ').trim()]).sort())
-  }
-
   /**
    * Takes a reading of the page into what is kept. `wrote` names the fields
    * the app just typed into, with what each held before.
@@ -269,7 +264,6 @@ export class LiveForm {
     if (this.fields.length && originOf(seen.url) !== originOf(this.url)) {
       this.fields = []
       this.page = 0
-      this.approved = null
     }
     this.url = seen.url
     this.title = seen.title

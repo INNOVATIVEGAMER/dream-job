@@ -2,7 +2,7 @@ import { z } from 'zod'
 
 import { HUNT_WINDOW_NAMES } from '../../shared/types'
 import type { HuntWindow, WrittenAnswer } from '../../shared/types'
-import { fixFirst, readPage, reviewForm, sentNow, setField } from '../browser/tools'
+import { checkForm, fixFirst, readPage, sentNow, setField } from '../browser/tools'
 import type { ApplyRecord } from '../browser/tools'
 import type { AnyTool, RunContext } from '../runs/engine'
 import { clickPoint, isKnown, markSite, portalTool, refuse, say, SCROLL_TO_END, sleep, stageLine, waitFor } from './common'
@@ -168,7 +168,7 @@ const APPLY_BUTTON = String.raw`(() => {
   const detail = document.querySelector('[data-test="JobDetail"]') || document.body;
   const b = [...detail.querySelectorAll('button')].find(b => /^Apply( now)?$/i.test((b.innerText || '').trim()));
   if (!b) return { none: true };
-  b.scrollIntoView({ block: 'center' });
+  b.scrollIntoView({ behavior: 'instant', block: 'center' });
   const box = b.getBoundingClientRect();
   return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
 })()`
@@ -178,7 +178,7 @@ const SEND_BUTTON = String.raw`(() => {
   if (!dialog) return { none: true };
   const b = dialog.querySelector('[data-test="JobApplicationModal--SubmitButton"]') || [...dialog.querySelectorAll('button')].find(b => /^Send application$/i.test(b.innerText.trim()));
   if (!b) return { none: true };
-  b.scrollIntoView({ block: 'center' });
+  b.scrollIntoView({ behavior: 'instant', block: 'center' });
   const box = b.getBoundingClientRect();
   return { x: box.left + box.width / 2, y: box.top + box.height / 2, disabled: b.disabled };
 })()`
@@ -330,8 +330,8 @@ export function wellfoundTools(ctx: RunContext, options: { hunt?: WellfoundHunt;
         'apply',
         [
           'Apply to a Wellfound posting. Called with no answers, it opens the application form and reads it: the posting\'s facts, the note to the company ("What interests you about working for this company?") and any other questions, numbered.',
-          'Called with answers, it fills each by its number, holds the filled form for the user to review in the app, then sends the application. Mark each answer "fact" (from the profile or saved answers) or "written" (free text you composed in the user\'s voice). The note is a written answer: always write one.',
-          'The user may change any answer before it goes, or decline, which leaves it unsent.',
+          'Called with answers, it fills each by its number, checks the filled form, then sends the application. Mark each answer "fact" (from the profile or saved answers) or "written" (free text you composed in the user\'s voice). The note is a written answer: always write one.',
+          'The user may change any answer in the app before it goes: theirs stand.',
         ].join(' '),
         {
           link: z.string().describe('The posting\'s link'),
@@ -380,10 +380,10 @@ export function wellfoundTools(ctx: RunContext, options: { hunt?: WellfoundHunt;
           await ctx.form?.markWritten(written.map(answer => answer.ref))
           ctx.count('filled', (answers ?? []).length)
 
-          // The filled form waits for the user; an answer they set themselves stands over the one given here.
-          const review = await reviewForm(ctx, 'Send application')
-          if (review.go === 'fix') return refuse(fixFirst(review, 'wellfound_apply'))
-          if (review.go === 'cancel') return refuse('The user chose not to send this application. Leave it unsent and finish with outcome "not-applied".')
+          // An answer the user set themselves in the app stands over the one given here.
+          const check = await checkForm(ctx)
+          if (check.go === 'fix') return refuse(fixFirst(check, 'wellfound_apply'))
+          if (check.go === 'stop') return refuse(check.text)
 
           const send = await ctx.chrome.evaluate<Point>(SEND_BUTTON)
           if (send.none) return refuse('The Send application button is gone. Read the page.')

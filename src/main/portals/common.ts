@@ -80,6 +80,11 @@ export function portalTool<S extends Shape>(
       if (!handover) {
         return refuse(`"${info.label}" is turned off for ${TOOL_SITE_NAMES[portal]} in Settings, so it cannot be used in this run. Go on without it.`)
       }
+      if (ctx.away) {
+        ctx.away.leave({ reason: 'other', need: `"${info.label}" is turned off for ${TOOL_SITE_NAMES[portal]} in Settings` })
+        ctx.log('warn', `${info.label} is off in Settings: left for you`)
+        return refuse(`"${info.label}" is turned off for ${TOOL_SITE_NAMES[portal]} in Settings, and the user is away. It is noted for them. Finish without it.`)
+      }
       ctx.log('warn', `${info.label} is off in Settings: handed to you`)
       await ctx.chrome.bringToFront()
       const reply = await ctx.ask({ kind: 'tool-off', portal, tool: info.label, steps: handover.steps(input) })

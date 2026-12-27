@@ -2,7 +2,7 @@ import { z } from 'zod'
 
 import { HUNT_WINDOW_NAMES } from '../../shared/types'
 import type { HuntWindow, WrittenAnswer } from '../../shared/types'
-import { fixFirst, readPage, reviewForm, sentNow, setField } from '../browser/tools'
+import { checkForm, fixFirst, readPage, sentNow, setField } from '../browser/tools'
 import type { ApplyRecord } from '../browser/tools'
 import type { AnyTool, RunContext } from '../runs/engine'
 import { clickPoint, markSite, portalTool, refuse, say, sleep, stageLine, waitFor } from './common'
@@ -138,32 +138,36 @@ const dialogButtonScript = (pattern: string): string => String.raw`(() => {
   const words = b => (b.innerText || b.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
   const button = [...dialog.querySelectorAll('button')].find(b => new RegExp(${JSON.stringify(pattern)}, 'i').test(words(b)) && !b.disabled);
   if (!button) return { none: true, buttons: [...dialog.querySelectorAll('button')].map(words).filter(Boolean) };
-  button.scrollIntoView({ block: 'center' });
+  button.scrollIntoView({ behavior: 'instant', block: 'center' });
   const box = button.getBoundingClientRect();
   return { x: box.left + box.width / 2, y: box.top + box.height / 2, words: words(button) };
 })()`
 
 type Point = { x?: number; y?: number; none?: boolean; error?: string; words?: string; buttons?: string[] }
 
-/** Ticks off "Follow <company>" on the review page: applying should not also follow. */
-const UNFOLLOW_SCRIPT = String.raw`(() => {
+/** The ticked "Follow <company>" box on the review page, wherever the dialog keeps it: applying should not also follow. */
+const FOLLOW_BOX = String.raw`(() => {
   const dialog = ${APPLY_DIALOG};
-  if (!dialog) return { none: true };
-  for (const box of dialog.querySelectorAll('input[type="checkbox"]')) {
-    const label = (box.id && dialog.querySelector('label[for="' + CSS.escape(box.id) + '"]')) || box.closest('label');
-    if (!label || !/^\s*Follow\b/i.test(label.innerText) || !box.checked) continue;
-    label.scrollIntoView({ block: 'center' });
-    const b = label.getBoundingClientRect();
-    return { x: b.left + Math.min(b.width / 2, 12), y: b.top + b.height / 2 };
-  }
-  return { none: true };
+  if (!dialog) return null;
+  const wordsOf = box => ((box.id && dialog.querySelector('label[for="' + CSS.escape(box.id) + '"]')) || box.closest('label') || {}).innerText || box.getAttribute('aria-label') || '';
+  return [...dialog.querySelectorAll('input[type="checkbox"], [role="checkbox"]')].find(box => /^\s*Follow\b/i.test(wordsOf(box)) && (box.checked === true || box.getAttribute('aria-checked') === 'true')) || null;
+})()`
+
+/** Where to click to untick it: its label, since the box itself is drawn over. */
+const UNFOLLOW_SCRIPT = String.raw`(() => {
+  const box = ${FOLLOW_BOX};
+  if (!box) return { none: true };
+  const target = (box.id && document.querySelector('label[for="' + CSS.escape(box.id) + '"]')) || box.closest('label') || box;
+  target.scrollIntoView({ behavior: 'instant', block: 'center' });
+  const b = target.getBoundingClientRect();
+  return { x: b.left + Math.min(b.width / 2, 12), y: b.top + b.height / 2 };
 })()`
 
 const EASY_APPLY_BUTTON = String.raw`(() => {
   const main = document.querySelector('main') || document.body;
   const button = [...main.querySelectorAll('button')].find(b => /^Easy Apply/i.test(b.getAttribute('aria-label') || '') || (b.innerText || '').trim() === 'Easy Apply');
   if (!button) return { none: true };
-  button.scrollIntoView({ block: 'center' });
+  button.scrollIntoView({ behavior: 'instant', block: 'center' });
   const box = button.getBoundingClientRect();
   return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
 })()`
@@ -418,7 +422,7 @@ export function linkedinTools(ctx: RunContext, options: { hunt?: HuntHooks; appl
         ctx,
         'linkedin',
         'easy_apply_submit',
-        'On the Easy Apply review page, send the application: unticks "Follow" the company, holds the filled form for the user to review in the app, then presses Submit application and confirms LinkedIn sent it. Call only after every page is filled. If the user changed answers the form does not hold, it is refused with what to set first; if they decline, the form is closed unsent.',
+        'On the Easy Apply review page, send the application: unticks "Follow" the company, checks the filled form, then presses Submit application and confirms LinkedIn sent it. Call only after every page is filled. If answers the user changed in the app are not on the form, it is refused with what to set first.',
         { job_id: z.string().regex(/^\d+$/).describe('The posting\'s job id') },
         async () => {
           const submit = await ctx.chrome.evaluate<Point>(dialogButtonScript('^Submit'))
@@ -428,12 +432,15 @@ export function linkedinTools(ctx: RunContext, options: { hunt?: HuntHooks; appl
           if (!follow.none) {
             await clickPoint(ctx, follow)
             await sleep(300)
+            // Still ticked: the click landed on something over it, so the box is pressed through the page.
+            await ctx.chrome.evaluate(`(() => { const box = ${FOLLOW_BOX}; if (box) box.click(); })()`, true)
+            await sleep(200)
           }
-          const review = await reviewForm(ctx, 'Submit application')
-          if (review.go === 'fix') return refuse(`${fixFirst(review, 'linkedin_easy_apply_submit')} linkedin_easy_apply_fill with then "back" goes to the page before.`)
-          if (review.go === 'cancel') {
+          const check = await checkForm(ctx)
+          if (check.go === 'fix') return refuse(`${fixFirst(check, 'linkedin_easy_apply_submit')} linkedin_easy_apply_fill with then "back" goes to the page before.`)
+          if (check.go === 'stop') {
             await discardEasyApply(ctx)
-            return refuse('The user chose not to send this application, and the form was closed unsent. Finish with outcome "not-applied".')
+            return refuse(`${check.text} The form was closed unsent.`)
           }
           const again = await ctx.chrome.evaluate<Point>(dialogButtonScript('^Submit'))
           await ctx.chrome.allowSubmit()

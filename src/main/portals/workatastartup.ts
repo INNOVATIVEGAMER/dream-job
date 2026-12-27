@@ -132,7 +132,7 @@ const JOB_SCRIPT = String.raw`(() => {
 const APPLY_BUTTON = String.raw`(() => {
   const b = [...document.querySelectorAll('a, button')].find(e => /^apply$/i.test((e.innerText || '').trim()));
   if (!b) return { none: true };
-  b.scrollIntoView({ block: 'center' });
+  b.scrollIntoView({ behavior: 'instant', block: 'center' });
   const box = b.getBoundingClientRect();
   return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
 })()`
@@ -255,7 +255,7 @@ export function workatastartupTools(ctx: RunContext, options: { hunt?: { onSearc
         ctx,
         'workatastartup',
         'open_apply',
-        "Open a posting's Apply form and read it: the message to the founders and the company's own questions, numbered. Fill it with type_text and choose_option, then send it with submit_form, which holds the filled form for the user to review first.",
+        "Open a posting's Apply form and read it: the message to the founders and the company's own questions, numbered. Fill it with type_text and choose_option, then send it with submit_form.",
         { job_id: z.string().regex(/^\d+$/) },
         async ({ job_id }) => {
           const posting = await openPosting(ctx, job_id)

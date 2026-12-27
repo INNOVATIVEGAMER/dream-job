@@ -1,27 +1,29 @@
 import { z } from 'zod'
 
-import { AT_ONCE, DISCARD_REASONS, PORTALS } from '../../shared/types'
+import type { LeftNote } from '../../shared/routine'
+import { AT_ONCE, PORTALS } from '../../shared/types'
 import { cleanLink, isPortalLink } from '../../shared/links'
 import { experienceMonths } from '../../shared/profile'
 import type { Job, Portal } from '../../shared/types'
+import { accountTools } from '../browser/account-tools'
+import { fileInputScript } from '../browser/page-scripts'
 import { browserTools, guarded, refuse, REFUSE, say } from '../browser/tools'
 import type { ApplyRecord } from '../browser/tools'
 import type { Store } from '../db/store'
 import { applyTools, portalIdOf } from '../portals'
 import { defineTool, onePlan } from '../runs/engine'
-import type { AnyTool, FlowSpec, RunContext, RunPlan } from '../runs/engine'
+import type { AnyTool, FlowSpec, Helpers, RunContext, RunPlan } from '../runs/engine'
 import { answersText, preferencesText, profileText, WRITING_RULES } from './context'
 
 const Output = z.object({
   outcome: z.enum(['applied', 'already-applied', 'not-applied', 'closed']),
   summary: z.string().describe('One line for the job: what happened'),
-  discard: z
-    .object({ line: z.string().describe('The posting\'s own words that rule it out, exactly'), reason: z.enum(DISCARD_REASONS) })
-    .nullable()
-    .describe('Only when the user chose to drop this posting for good; otherwise null'),
 })
 
 type Answer = z.infer<typeof Output>
+
+/** The longest one application may take when nobody waits on it, in minutes. */
+export const APPLY_MINUTES = 25
 
 /** The job's portal, when it is one the app has tools for. */
 function portalOf(row: Job): Portal | null {
@@ -54,12 +56,12 @@ function howToApply(portal: Portal | null, row: Job): string[] {
     case 'workatastartup':
       return [
         `- Start with workatastartup_read_job (job id ${jobId}): it says whether the posting is there, already applied to, and what the application asks.`,
-        `- Then workatastartup_open_apply opens the form: a message to the founders and the company's own questions. Fill it with type_text and choose_option, and send it with submit_form: every written answer waits for the user first.`,
+        `- Then workatastartup_open_apply opens the form: a message to the founders and the company's own questions. Fill it with type_text and choose_option, and send it with submit_form.`,
       ]
     case 'weekday':
       return [
         `- Start with weekday_read_job (link ${row.portalLink ?? row.link}): it says whether it still takes applications, whether it was applied to, and where it applies.`,
-        '- On Weekday: weekday_apply hands the Apply press to the user, then checks it went through.',
+        '- On Weekday: weekday_apply presses Apply, then checks it went through.',
         "- On the company's site: open_page with the link read_job gives, and apply there.",
       ]
     case 'jsgurujobs':
@@ -71,14 +73,31 @@ function howToApply(portal: Portal | null, row: Job): string[] {
     case 'instahyre':
       return [
         `- Start with instahyre_read_job (job id ${jobId}): it says whether the posting is there and already applied to.`,
-        '- Then instahyre_apply: one step that sends the user\'s Instahyre profile, with nothing to write. Instahyre rarely shows pay, so there is no band to check.',
+        '- Then instahyre_apply: one step that sends the user\'s Instahyre profile, with nothing to write.',
       ]
     default:
       return [`- Start with open_page on ${row.link}, and find the application form.`]
   }
 }
 
-function system(store: Store, row: Job, resumeText: string | null): string {
+/** What the user settled once for every application, in place of being asked each time. */
+const SETTLED_RULES = [
+  '- The user settled this for every application: apply, whatever the pay, contract type, city, work mode or focus of the role. Never stop over any of them. Only a posting that is closed or already applied to is not applied to.',
+  '- Where a form asks only whether they accept contract work, that pay or that work mode: yes. Whether they would move home, may work in a country, or need a visa are facts: from the saved answers, past_answers, or ask_user.',
+]
+
+/** The steps the app does itself, and those that are the user's: left for them, or handed to them while they wait. */
+const stepRules = (isAlone: boolean): string[] => [
+  '- Needs an account on the company\'s site: google_sign_in when it offers Google, else sign up with account_password and account_submit, and email_code for the code or link it emails. If the user already has an account there with a password of their own, hand_to_user with what "sign-in".',
+  '- A code the page says it emailed, on the application itself too: email_code, then go on.',
+  '- A cover letter, or a document answering set questions, asked for as a file: attach_document.',
+  `- A CAPTCHA, or a question that checks a person is there: fill in everything else on the form first, then hand_to_user with what "captcha", ${isAlone ? 'and finish' : 'then read the page again and send it'}.`,
+  '- A page that will not load or that you cannot read: try once more, then hand_to_user with what "other", saying so.',
+  isAlone ? '' : '- If the user declines a step or a question, leave the form unsent and finish with "not-applied".',
+  '- Finish with "applied" only once the page says the application went through. If you pressed submit and the page never said so, finish with "not-applied" and say what it shows.',
+]
+
+function system(store: Store, row: Job, resumeText: string | null, isAlone: boolean): string {
   const prefs = store.settings.preferences()
   // Years with any one skill: the user's whole experience, rounded up to a whole year.
   const months = experienceMonths(store.settings.profile())
@@ -87,7 +106,7 @@ function system(store: Store, row: Job, resumeText: string | null): string {
   const portal = portalOf(row)
   const jobId = portal ? portalIdOf(portal, row.portalLink) : null
   return [
-    'This run applies to one posting for the user. You fill the application; the user reviews the whole filled form in the app and submits it there. The tools that send hold it for them, so call them as soon as the form is filled.',
+    'This run applies to one posting for the user, who leaves it to you. You fill the application and send it. Check every answer against what is given below before you send: nobody reads it after you.',
     '',
     'The posting:',
     `Company: ${row.company}`,
@@ -112,16 +131,14 @@ function system(store: Store, row: Job, resumeText: string | null): string {
     '  a yes or no the resume settles, such as whether they hold a degree it does not list;',
     '  a choice whose options word a saved answer differently: the option that means the same;',
     '  dates that follow from the roles, such as when a role that has ended ended.',
-    '- Ask only what none of them states or settles, such as pay, notice period, or a personal detail the resume leaves out: ask_user, once, with every such question the form has.',
-    '- Free-text answers in the user\'s voice are written answers. Write them from the profile and the resume; the user reads each on the filled form before it is sent.',
+    '- Ask only what none of them states or settles, such as pay, notice period, or a personal detail the resume leaves out. Look in past_answers first: how the user answered it on an earlier application. Still nothing: ask_user, once, with every such question the form has.',
+    `- Free-text answers in the user\'s voice are written answers. Write them from the profile and the resume, and nothing else.`,
     '- The user sees the form as you fill it and may change any answer in the app. A tool result may end with a note from the app on answers they changed: theirs stand. Leave the ones it says are on the page, set the ones it says are not (back a page if need be), and never change one back.',
     `- The resume: ${resume ? `upload_resume wherever a form asks for one.${portal === 'linkedin' ? ` On LinkedIn's resume page, keep a listed resume named "${resume.fileName}" when it is already selected; otherwise upload.` : ''}` : 'the user has not added one. Where a form requires it, hand that step to the user.'}`,
-    '- The button that sends the application, whatever it is called (Submit, Apply, Send, Finish, Complete), is pressed only by submit_form or the portal\'s own submit tool, never with click: those hold the form for the user first.',
-    '- A cover letter asked for as a file: hand_to_user.',
+    '- The button that sends the application, whatever it is called (Submit, Apply, Send, Finish, Complete), is pressed only by submit_form or the portal\'s own submit tool, never with click.',
     '- A consent checkbox that gates the submit is part of applying: tick it. Agree to nothing else a page asks.',
-    '- A pay band below the floor, or a requirement that plainly contradicts what the user wants: check_with_user before going on.',
-    '- Signing in, creating an account, a password, a one-time code, a CAPTCHA, payment or bank details, a government ID, or the camera: hand_to_user, naming exactly what is left to do.',
-    '- If the user declines, leave the form unsent and finish with "not-applied".',
+    ...SETTLED_RULES,
+    ...stepRules(isAlone),
     '',
     'How written answers read:',
     WRITING_RULES,
@@ -145,29 +162,42 @@ function system(store: Store, row: Job, resumeText: string | null): string {
     .join('\n')
 }
 
-/** Stops for the user on something only they can decide, such as pay below their floor. */
-function decisionTool(ctx: RunContext): AnyTool {
+/** A cover letter, or a document answering set questions, written by Claude and uploaded as a PDF. */
+function documentTool(ctx: RunContext, helpers: Helpers, row: Job, record: ApplyRecord): AnyTool {
   return defineTool(
-    'check_with_user',
-    'Stop and ask the user to decide something only they can: a pay band below their floor, a requirement over their experience ceiling, or anything in the posting that plainly contradicts what they want. Quote the posting. Answers the option they chose.',
+    'attach_document',
+    "Write a document the form wants as a file, such as a cover letter, and upload it as a PDF into file field n. Give the whole text, in the user's voice and drawn only from their profile and resume. Never for the resume: that is upload_resume.",
     {
-      title: z.string().max(120).describe('The question, in a few words'),
-      body: z.string().max(1000).describe('What you found and why it needs them'),
-      quote: z.string().max(500).describe('The posting\'s own words, exactly, or ""'),
-      options: z
-        .array(z.object({ id: z.string().max(40), label: z.string().max(60), hint: z.string().max(200) }))
-        .min(2)
-        .max(3)
-        .describe('Such as applying anyway, or not applying'),
+      ref: z.number().int().positive().describe('The file field, or the upload button next to it'),
+      title: z.string().min(3).max(60).describe('What it is, such as "Cover letter"'),
+      text: z.string().min(80).max(6000).describe('The whole text, with a blank line between paragraphs'),
     },
-    ({ title, body, quote, options }) =>
+    ({ ref, title, text }) =>
       guarded(async () => {
-        ctx.log('warn', `Asked you: ${title}`)
-        const reply = await ctx.ask({ kind: 'decision', title, body, quote: quote || null, facts: [], options: options.map((option, i) => ({ ...option, isPrimary: i === 0 })) })
-        if (reply.kind !== 'choose') return refuse('The user stopped the run. Finish now without doing anything more.')
-        const chosen = options.find(option => option.id === reply.option)
-        ctx.log('step', `You chose: ${chosen?.label ?? reply.option}`)
-        return say(`The user chose: ${chosen?.label ?? reply.option}.`)
+        const found = await ctx.chrome.evaluate<{ error?: string; accept?: string }>(fileInputScript(ref))
+        if (found.error) return refuse(found.error)
+        if (found.accept && !/pdf|\*/i.test(found.accept)) return refuse(`That field takes ${found.accept}, not a PDF. Call hand_to_user with what "other".`)
+        const name = ctx.store.settings.profile().name.trim()
+        const path = await helpers.writePdf([name, title, row.company].filter(Boolean).join(' - '), `${name}`, text)
+        await ctx.chrome.setFiles('[data-jobapp-upload="1"]', [path])
+        await ctx.chrome.settle(1200)
+        record.documents.push({ title, text })
+        ctx.log('step', `Wrote and uploaded: ${title}`)
+        return say('Uploaded it. Read the page again to check it shows.')
+      }),
+  )
+}
+
+/** How the user answered a question before, so a form that asks it again needs no one. */
+function pastAnswersTool(ctx: RunContext): AnyTool {
+  return defineTool(
+    'past_answers',
+    'How the user themselves answered a question on earlier applications, newest first. Give one or two words the question holds, such as "notice" or "relocate". Use an answer only when it was to the same question; when they differ, the newest stands.',
+    { words: z.string().min(2).max(60) },
+    ({ words }) =>
+      guarded(async () => {
+        const found = ctx.store.applications.answers(words, 40, true).filter(one => !one.isWritten)
+        return say(found.length ? found.slice(0, 15).map(one => `${one.question}: ${one.answer.slice(0, 200)} (${one.sent.slice(0, 10)})`).join('\n') : `No earlier application was asked about "${words}".`)
       }),
   )
 }
@@ -195,6 +225,7 @@ function noteOf(record: ApplyRecord, summary: string): string {
     ...(hasForm ? [] : sent.written.map(answer => `- ${answer.label}: ${answer.text}`)),
     !hasForm && sent.facts.length ? 'Facts filled:' : '',
     ...(hasForm ? [] : sent.facts.map(fact => `- ${fact.label}: ${fact.value}`)),
+    ...record.documents.map(one => `${one.title}, as uploaded:\n${one.text}`),
   ]
     .filter(Boolean)
     .join('\n')
@@ -205,12 +236,26 @@ function keep(store: Store, row: Job, record: ApplyRecord, summary: string, runI
   const sent = record.sent!
   store.transaction(() => {
     store.jobs.markApplied(row.id, noteOf(record, summary), runId)
+    store.routine.clear(row.id)
     store.applications.add({ jobId: row.id, runId, lane, route: sent.route, byUser: sent.byUser, form: sent.form })
   })
 }
 
+/** Puts a job on the list left for the user, with what its session noted, and says so. */
+function leaveIt(store: Store, row: Job, ctx: RunContext, note: LeftNote): string {
+  store.routine.leave(row.id, note, ctx.runId)
+  ctx.changed('jobs', 'routine')
+  return `Left for you: ${note.need}`
+}
+
 function finish(store: Store, row: Job, record: ApplyRecord, answer: Answer, ctx: RunContext): string {
   const rows = store.jobs
+  // Submit was pressed, and the page never said it went: not counted as sent, and never sent again unseen.
+  if (record.sent && answer.outcome === 'not-applied') {
+    const note = ctx.away?.left() ?? { reason: 'unconfirmed' as const, need: `Submit was pressed, but no confirmation showed: ${answer.summary}` }
+    rows.appendNote(row.id, `Not confirmed (run ${ctx.runId}): submit was pressed. ${answer.summary}`)
+    return leaveIt(store, row, ctx, note)
+  }
   if (record.posting && !record.posting.closed) rows.setPosting(row.id, 'open', null)
   // A job found before apply links were saved: keep where its application goes once read_job gives it.
   const posting = record.posting
@@ -228,7 +273,7 @@ function finish(store: Store, row: Job, record: ApplyRecord, answer: Answer, ctx
   switch (answer.outcome) {
     case 'applied':
       rows.appendNote(row.id, `Run ${ctx.runId}: Claude reported applying, but the app did not see a submit go through.`)
-      return 'Claude said it applied, but the app did not see a submit go through. Check Chrome, then set the status yourself.'
+      return leaveIt(store, row, ctx, { reason: 'unconfirmed', need: `Check whether it went: ${answer.summary}` })
     case 'already-applied':
       rows.setStatus(row.id, 'applied', { runId: ctx.runId })
       rows.appendNote(row.id, `Already applied before this run. ${answer.summary}`)
@@ -238,18 +283,35 @@ function finish(store: Store, row: Job, record: ApplyRecord, answer: Answer, ctx
       rows.setStatus(row.id, 'dead', { runId: ctx.runId })
       return `${row.company} is no longer taking applications: the job is marked dead.`
     default:
-      if (answer.discard) {
-        rows.discard(row.id, answer.discard.line, answer.discard.reason, ctx.runId)
-        ctx.changed('jobs')
-        return `Not applied, and discarded. ${answer.summary}`
+      if (ctx.away) {
+        rows.appendNote(row.id, `Not applied (run ${ctx.runId}): ${answer.summary}`)
+        return leaveIt(store, row, ctx, ctx.away.left() ?? { reason: 'other', need: answer.summary })
       }
       rows.appendNote(row.id, `Not applied (run ${ctx.runId}): ${answer.summary}`)
       return `Not applied. ${answer.summary}`
   }
 }
 
-export function applySpec(store: Store, row: Job, resumeText: string | null): FlowSpec<Answer> {
-  const record: ApplyRecord = { written: [], facts: [], sent: null, posting: null }
+/**
+ * One application, filled in and sent. What only the user can do is left for
+ * them when it goes on its own (`isAlone`), and handed to them otherwise.
+ */
+export function applySpec(store: Store, row: Job, resumeText: string | null, isAlone: boolean): FlowSpec<Answer> {
+  let sent: ApplyRecord['sent'] = null
+  const record: ApplyRecord = {
+    written: [],
+    facts: [],
+    posting: null,
+    documents: [],
+    get sent() {
+      return sent
+    },
+    set sent(value) {
+      sent = value
+      // Noted the moment it goes: should the app quit before the session ends, no later run may send it again.
+      if (value) store.routine.leave(row.id, { reason: 'unconfirmed', need: 'Submit was pressed, then the app closed: check whether it went' }, null)
+    },
+  }
   const portal = portalOf(row)
   return {
     flow: 'apply',
@@ -259,12 +321,13 @@ export function applySpec(store: Store, row: Job, resumeText: string | null): Fl
     portal: row.portal,
     playbooks: portal ? [portal] : [],
     jobId: row.id,
-    system: system(store, row, resumeText),
+    system: system(store, row, resumeText, isAlone),
     prompt: 'Apply to this posting.',
     tools: ctx => [
       ...(portal ? applyTools(ctx, portal, record) : []),
       ...browserTools(ctx, REFUSE.apply, { submitForm: true, onSent: sent => (record.sent = sent) }),
-      decisionTool(ctx),
+      pastAnswersTool(ctx),
+      ...(ctx.helpers ? [...accountTools(ctx, ctx.helpers, row), documentTool(ctx, ctx.helpers, row, record)] : []),
     ],
     output: Output,
     finish: (answer, ctx) => finish(store, row, record, answer, ctx),
@@ -277,14 +340,21 @@ export function applySpec(store: Store, row: Job, resumeText: string | null): Fl
       store.jobs.discard(row.id, 'You discarded it while it was being applied to', 'other', runId)
       return 'Discarded by you, not applied.'
     },
+    broke: (ctx, why) => {
+      if (store.jobs.row(row.id)?.status !== 'found') return null
+      // Submit was pressed before the session broke off: it must never be sent a second time.
+      if (record.sent) return leaveIt(store, row, ctx, { reason: 'unconfirmed', need: 'Submit was pressed, then the session broke off: check whether it went' })
+      // Nothing went out. Stopped by the user, the job simply stays found.
+      return ctx.away && why ? leaveIt(store, row, ctx, ctx.away.left() ?? { reason: 'failed', need: why }) : null
+    },
     followsForm: true,
     maxTurns: 120,
   }
 }
 
 /** Applies to rows: one session per row, 5 at a time, each in its own tab. */
-export function applyPlan(store: Store, rows: Job[], resumeText: string | null): RunPlan {
-  const sessions = rows.map(row => applySpec(store, row, resumeText))
+export function applyPlan(store: Store, rows: Job[], resumeText: string | null, isAlone: boolean): RunPlan {
+  const sessions = rows.map(row => applySpec(store, row, resumeText, isAlone))
   if (sessions.length === 1) return onePlan(sessions[0]!)
   return {
     flow: 'apply',
@@ -300,12 +370,15 @@ export function applyPlan(store: Store, rows: Job[], resumeText: string | null):
       const dead = statuses.filter(status => status === 'dead').length
       const discarded = statuses.filter(status => status === 'discarded').length
       // Sessions are in the rows' order: one that did not finish counts only if its job is still waiting.
-      const unfinished = outcomes.filter((outcome, i) => outcome.status !== 'done' && !['applied', 'dead', 'discarded'].includes(statuses[i] ?? '')).length
-      const rest = rows.length - applied - dead - discarded
+      const waiting = new Set(store.routine.left().map(one => one.job.id))
+      const left = rows.filter(row => waiting.has(row.id)).length
+      const rest = rows.length - applied - dead - discarded - left
+      const unfinished = outcomes.filter((outcome, i) => outcome.status !== 'done' && statuses[i] === 'found' && !waiting.has(rows[i]!.id)).length
       return [
         `${applied} of ${rows.length} applied.`,
         dead ? `${dead} no longer taking applications.` : '',
         discarded ? `${discarded} discarded.` : '',
+        left ? `${left} left for you.` : '',
         rest ? `${rest} not applied${unfinished ? `, ${unfinished} of them because the session did not finish` : ''}: each session's line below says why.` : '',
       ]
         .filter(Boolean)

@@ -26,6 +26,8 @@ const QUERY = 'in:inbox -category:promotions'
 const BASE = 'https://mail.google.com/mail/u/0/'
 const searchHash = (page: number): string => `#search/${encodeURIComponent(QUERY).replace(/%20/g, '+')}${page > 1 ? `/p${page}` : ''}`
 export const emailLink = (threadId: string): string => `${BASE}#all/${threadId}`
+/** A search in Gmail, loaded afresh so new mail shows. */
+export const gmailSearch = (query: string): string => `${BASE}?zx=${Date.now()}#search/${encodeURIComponent(query).replace(/%20/g, '+')}`
 
 const SIGNED_OUT = `(/accounts\\.google\\.com/.test(location.host) || !!document.querySelector('a[href*="ServiceLogin"]'))`
 
@@ -76,6 +78,13 @@ export const READ_SCRIPT = String.raw`(() => {
     };
   });
   return { subject: subject ? clean(subject.innerText) : '', messages, signedOut: ${SIGNED_OUT} };
+})()`
+
+/** The links of the newest message in an open conversation, with their words. */
+export const READ_LINKS_SCRIPT = String.raw`(() => {
+  const messages = [...(document.querySelector('[role="main"]') || document.body).querySelectorAll('[data-message-id] .a3s')];
+  const last = messages[messages.length - 1];
+  return last ? [...last.querySelectorAll('a[href]')].slice(0, 60).map(a => ({ text: (a.innerText || a.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim().slice(0, 120), href: a.href })) : [];
 })()`
 
 export const MARK_UNREAD = String.raw`(() => {
