@@ -1,5 +1,7 @@
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite'
 
+import { ROUTINE_STEPS } from '../../shared/routine'
+import type { RoutineState, RoutineStep, RoutineStepKey } from '../../shared/routine'
 import { FLOWS } from '../../shared/types'
 import type { Flow, LaneStatus, RunEvent, RunEventKind, RunLane, RunPage, RunQuery, RunState, RunStatus, RunSummary, RunUsage } from '../../shared/types'
 import { now, paging } from './database'
@@ -28,10 +30,11 @@ const toSummary = (row: RunRow): RunSummary => ({
 export class Runs {
   constructor(private readonly db: DatabaseSync) {}
 
-  start(flow: Flow, title: string, portal: string | null, jobId: number | null, subtitle: string | null, atOnce: number): number {
+  /** `parentId` is the daily routine a run is a step of. */
+  start(flow: Flow, title: string, portal: string | null, jobId: number | null, subtitle: string | null, atOnce: number, parentId: number | null = null): number {
     const result = this.db
-      .prepare(`INSERT INTO runs (flow, title, portal, job_id, started, status, subtitle, at_once) VALUES (?, ?, ?, ?, ?, 'running', ?, ?)`)
-      .run(flow, title, portal, jobId, now(), subtitle, atOnce)
+      .prepare(`INSERT INTO runs (flow, title, portal, job_id, started, status, subtitle, at_once, parent_id) VALUES (?, ?, ?, ?, ?, 'running', ?, ?, ?)`)
+      .run(flow, title, portal, jobId, now(), subtitle, atOnce, parentId)
     return Number(result.lastInsertRowid)
   }
 
@@ -60,6 +63,28 @@ export class Runs {
         lane.usage.outputTokens,
         lane.usage.ms,
       )
+  }
+
+  /** Saves one step of a routine: written when it starts, and again each time it moves on. */
+  saveStep(routineId: number, step: RoutineStep): void {
+    this.db
+      .prepare(
+        `INSERT INTO run_lanes (run_id, key, title, status, started, ended, result, child_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (run_id, key) DO UPDATE SET status = excluded.status, started = excluded.started, ended = excluded.ended, result = excluded.result, child_id = excluded.child_id`,
+      )
+      .run(routineId, String(ROUTINE_STEPS.indexOf(step.key)), step.key, step.status, step.started, step.ended, step.result, step.runId)
+  }
+
+  /** A routine with its steps, or null for any other run. */
+  routine(id: number): RoutineState | null {
+    const run = this.get(id)
+    if (!run || run.flow !== 'routine') return null
+    const steps = this.db
+      .prepare('SELECT title AS key, status, started, ended, result, child_id AS runId FROM run_lanes WHERE run_id = ? ORDER BY CAST(key AS INTEGER)')
+      .all(id)
+      .map(row => ({ ...row }) as RoutineStep)
+      .filter(step => (ROUTINE_STEPS as readonly string[]).includes(step.key as RoutineStepKey))
+    return { id: run.id, status: run.status, started: run.started, ended: run.ended, result: run.result, steps }
   }
 
   setStatus(id: number, status: RunStatus): void {
@@ -173,6 +198,9 @@ export class Runs {
     if ((FLOWS as readonly string[]).includes(query.flow)) {
       where.push('flow = ?')
       params.push(query.flow)
+    } else {
+      // A routine's steps show inside it; asked for by kind, they are listed like any other run.
+      where.push('parent_id IS NULL')
     }
     if (query.portal && query.portal !== 'all') {
       where.push('portal LIKE ?')
@@ -190,9 +218,15 @@ export class Runs {
 
   recent(limit: number): RunSummary[] {
     return this.db
-      .prepare(`SELECT ${COLUMNS} FROM runs ORDER BY id DESC LIMIT ?`)
+      .prepare(`SELECT ${COLUMNS} FROM runs WHERE parent_id IS NULL ORDER BY id DESC LIMIT ?`)
       .all(limit)
       .map(row => toSummary({ ...(row as RunRow) }))
+  }
+
+  /** The run of this kind before run `id`. */
+  before(flow: Flow, id: number): RunSummary | null {
+    const row = this.db.prepare(`SELECT ${COLUMNS} FROM runs WHERE flow = ? AND id < ? ORDER BY id DESC LIMIT 1`).get(flow, id) as RunRow | undefined
+    return row ? toSummary({ ...row }) : null
   }
 
   last(flow: Flow): RunSummary | null {

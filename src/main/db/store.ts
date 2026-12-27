@@ -4,6 +4,7 @@ import type { CompanyEdit, JobDetail, JobEdit } from '../../shared/api'
 import { cleanLink } from '../../shared/links'
 import { askBlock, experienceFit, experienceMonths } from '../../shared/profile'
 import { isUndisclosed } from '../../shared/referral'
+import { nextRoutine } from '../../shared/routine'
 import { ACTIVE_STATUSES, EMPLOYERS, EXPERIENCE_FITS, SOURCES, STAGES, TRACKER_VIEWS, VIEW_STATUSES, WORK_MODES } from '../../shared/types'
 import type {
   CompanyDetail,
@@ -32,6 +33,7 @@ import { Funded } from './funded'
 import { changeLine, JOB_FROM, JOB_ROW, Jobs, toRow } from './jobs'
 import { OutreachStore } from './outreach'
 import { People } from './people'
+import { Accounts, RoutineStore } from './routine'
 import { Runs } from './runs'
 import { SettingsStore } from './settings'
 
@@ -53,6 +55,8 @@ export class Store {
   readonly chats: Chats
   readonly applications: Applications
   readonly funded: Funded
+  readonly routine: RoutineStore
+  readonly accounts: Accounts
 
   private constructor(private readonly db: DatabaseSync) {
     this.companies = new Companies(db)
@@ -67,6 +71,8 @@ export class Store {
     this.chats = new Chats(db)
     this.applications = new Applications(db)
     this.funded = new Funded(db, this.companies, this.activity)
+    this.routine = new RoutineStore(db)
+    this.accounts = new Accounts(db)
   }
 
   static open(path: string): Store {
@@ -249,7 +255,7 @@ export class Store {
     const jobCounts = this.jobs.counts()
     const discardedJobs = jobCounts['discarded'] ?? 0
     const totalJobs = Object.values(jobCounts).reduce((sum, n) => sum + n, 0) - discardedJobs
-    return { companies, counts, totalCompanies: this.companies.count(), totalJobs, discardedJobs }
+    return { companies, counts, totalCompanies: this.companies.count(), totalJobs, discardedJobs, leftJobs: this.routine.left().length }
   }
 
   /* ---------------------------------------------------------------- pages */
@@ -406,6 +412,14 @@ export class Store {
   home(): HomeSummary {
     const counts = this.jobs.counts()
     const needsYou: NeedsYou[] = []
+    const routine = this.settings.routine()
+
+    const left = this.routine.left().length
+    if (left) needsYou.push({ id: 'left', icon: 'hand', title: `${left} ${left === 1 ? 'job' : 'jobs'} left for you`, body: 'Applications with a step only you can do', action: { label: 'Open', to: '#/tracker/left' } })
+    const last = this.runs.last('routine')
+    if (routine.enabled && last?.status === 'failed') {
+      needsYou.push({ id: 'routine', icon: 'warning', title: 'The daily routine did not run', body: last.result ?? 'It stopped on an error', action: { label: 'Open', to: '#/routine' } })
+    }
 
     for (const site of this.settings.sites()) {
       if (site.state === 'signed-out') {
@@ -428,7 +442,8 @@ export class Store {
         continue
       }
       const ready = here.filter(person => person.state === 'connected' && !this.outreach.find(job.id, person.id))
-      if (ready.length && asks < 3) {
+      // The daily routine asks them itself.
+      if (ready.length && asks < 3 && !routine.enabled) {
         asks++
         needsYou.push({
           id: `ask-${companyId}`,
@@ -439,7 +454,7 @@ export class Store {
         })
       }
     }
-    if (nobody.length) {
+    if (nobody.length && !routine.enabled) {
       const names = nobody.slice(0, 3).join(', ')
       needsYou.push({
         id: 'nobody',
@@ -494,6 +509,7 @@ export class Store {
       recentRuns: this.runs.recent(4),
       lastHunt: this.runs.last('hunt'),
       email: this.emailSummary(),
+      nextRoutine: nextRoutine(routine, this.settings.routineClock(), new Date())?.toISOString() ?? null,
     }
   }
 

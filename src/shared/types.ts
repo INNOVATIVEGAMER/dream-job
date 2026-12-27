@@ -1,4 +1,5 @@
 import type { FundedDetail, FundedSettings } from './funded'
+import type { RoutineSettings, RoutineState } from './routine'
 
 /**
  * How the app's Chrome window is running: not at all, open for signing in
@@ -354,6 +355,8 @@ export type CompanyList = {
   totalCompanies: number
   totalJobs: number
   discardedJobs: number
+  /** Found jobs an apply run left for the user. */
+  leftJobs: number
 }
 
 /** One person at a company, as its page lists them: where they stand, and what each was asked. */
@@ -557,6 +560,8 @@ export type Settings = {
   model: string
   /** What the funding hunt keeps, and how founders are written to. */
   funded: FundedSettings
+  /** The daily routine: whether it runs, when, and how many requests it may send. */
+  routine: RoutineSettings
 }
 
 /* ------------------------------------------------------------------ */
@@ -598,7 +603,6 @@ export const PORTAL_TOOLS: Record<Portal, PortalToolInfo[]> = {
       label: 'Submit Easy Apply',
       detail: 'Press Submit application on the review page',
       group: 'apply',
-      asksFirst: 'Holds the filled form for you to review',
     },
     { name: 'find_people', label: 'Find people at a company', detail: 'In your field, and the hiring team', group: 'connect' },
     { name: 'send_blank_request', label: 'Send blank connection requests', detail: 'Never with a note', group: 'connect' },
@@ -620,13 +624,12 @@ export const PORTAL_TOOLS: Record<Portal, PortalToolInfo[]> = {
       label: 'Apply',
       detail: 'Send the application with a note to the company',
       group: 'apply',
-      asksFirst: 'Holds the filled form for you to review',
     },
   ],
   instahyre: [
     { name: 'list_matches', label: 'List matched jobs', detail: 'The jobs Instahyre matched to your profile', group: 'find' },
     { name: 'read_job', label: 'Read a posting', detail: 'Pay, experience, description', group: 'find' },
-    { name: 'apply', label: 'Apply', detail: 'In one step, with your Instahyre profile', group: 'apply', asksFirst: 'Asks you before it sends your profile' },
+    { name: 'apply', label: 'Apply', detail: 'In one step, with your Instahyre profile', group: 'apply' },
   ],
   jsgurujobs: [
     { name: 'search_jobs', label: 'Search jobs', detail: 'By country and work mode, newest first', group: 'find' },
@@ -644,13 +647,12 @@ export const PORTAL_TOOLS: Record<Portal, PortalToolInfo[]> = {
       label: 'Open the application',
       detail: "Opens the posting's Apply form and reads its fields",
       group: 'apply',
-      asksFirst: 'The filled form waits for you before it is sent',
     },
   ],
   weekday: [
     { name: 'search_jobs', label: 'List jobs', detail: 'From the filters saved on your Weekday account', group: 'find' },
     { name: 'read_job', label: 'Read a posting', detail: 'Place, years asked, skills, description, and where it applies', group: 'find' },
-    { name: 'apply', label: 'Apply on Weekday', detail: 'Hands you the Apply press in Chrome, then checks it went through', group: 'apply', asksFirst: 'You press Apply' },
+    { name: 'apply', label: 'Apply on Weekday', detail: 'Presses Apply, then checks it went through', group: 'apply' },
   ],
 }
 
@@ -667,10 +669,11 @@ export type SiteState = { site: string; state: 'signed-in' | 'signed-out' | 'unk
 /* Runs                                                                */
 /* ------------------------------------------------------------------ */
 
-export const FLOWS = ['hunt', 'apply', 'check', 'connect', 'referral', 'email', 'funding', 'outreach', 'send'] as const
+export const FLOWS = ['routine', 'hunt', 'apply', 'check', 'connect', 'referral', 'email', 'funding', 'outreach', 'send'] as const
 export type Flow = (typeof FLOWS)[number]
 
 export const FLOW_NAMES: Record<Flow, string> = {
+  routine: 'Daily routine',
   hunt: 'Hunt',
   apply: 'Apply',
   check: 'Posting checks',
@@ -778,6 +781,8 @@ export type Application = {
   route: string
   /** You pressed the last button yourself in Chrome. */
   byUser: boolean
+  /** You read the form before it went, as every one was before runs sent them on their own. */
+  isReviewed: boolean
   url: string
   title: string
   /** Empty when there was no form, as with a profile sent in one press. */
@@ -787,25 +792,12 @@ export type Application = {
 /** What a run is waiting on the user for. */
 export type RunCard =
   | {
-      /** An application filled and held: nothing goes until the user submits it. The form itself is on its session. */
-      kind: 'review'
-      id: string
-      url: string
-      title: string
-      /** The button's words, such as "Submit application". */
-      sends: string
-      /** A line for an application with no form to show, or null. */
-      note: string | null
-    }
-  | {
       kind: 'approve'
       id: string
       url: string
       title: string
       answers: WrittenAnswer[]
       facts: FilledFact[]
-      /** Held part-way through a form of several pages, before the answers are typed, rather than at its submit. */
-      isMidForm?: boolean
     }
   | {
       kind: 'handover'
@@ -844,8 +836,6 @@ export type RunCard =
 /** The answer the user gives a card. */
 export type CardAnswer =
   | { kind: 'approve'; texts: string[] }
-  /** Send the application under review, as its form now stands. */
-  | { kind: 'submit' }
   | { kind: 'cancel' }
   | { kind: 'resume' }
   | { kind: 'choose'; option: string }
@@ -938,6 +928,8 @@ export type HomeSummary = {
   recentRuns: RunSummary[]
   lastHunt: RunSummary | null
   email: EmailSummary
+  /** When the daily routine starts next; null while it is off. */
+  nextRoutine: string | null
 }
 
 /** Fixed facts about the app's Chrome. */
@@ -951,6 +943,8 @@ export type AppStatus = {
   claude: ClaudeStatus
   browser: BrowserState
   run: RunState | null
+  /** The daily routine going now, or the last one since the app opened. */
+  routine: RoutineState | null
 }
 
 /** What Claude found in a resume, for the user to review in onboarding. */
@@ -963,7 +957,7 @@ export type ResumeImport = {
 }
 
 /** The kinds of data a screen shows; main says which changed so screens reload. */
-export type DataTopic = 'jobs' | 'people' | 'runs' | 'settings' | 'answers' | 'sites' | 'email' | 'funded'
+export type DataTopic = 'jobs' | 'people' | 'runs' | 'settings' | 'answers' | 'sites' | 'email' | 'funded' | 'routine'
 
 /* ------------------------------------------------------------------ */
 /* Email check                                                         */

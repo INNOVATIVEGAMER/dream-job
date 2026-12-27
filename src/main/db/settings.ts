@@ -5,6 +5,8 @@ import { z } from 'zod'
 import { DEFAULT_FUNDED, FUNDING_WINDOWS, ROUNDS } from '../../shared/funded'
 import type { FundedSettings } from '../../shared/funded'
 import { isTemplateValid, SLOTS } from '../../shared/referral'
+import { DEFAULT_ROUTINE, isTime } from '../../shared/routine'
+import type { RoutineClock, RoutineSettings } from '../../shared/routine'
 import { CURRENCIES, DEFAULT_MODEL, EMAIL_COUNTS, GMAIL_TOOLS, HUNT_WINDOWS, PAY_PERIODS, PORTAL_TOOLS, PORTALS } from '../../shared/types'
 import type {
   EmailSettings,
@@ -121,6 +123,14 @@ export const FundedSettingsSchema = z.object({
   signOff: z.string().max(1_000),
 })
 
+export const RoutineSettingsSchema = z.object({
+  enabled: z.boolean(),
+  time: z.string().refine(isTime, 'Give the time as HH:MM.'),
+  requestsPerDay: z.number().int().min(0, 'Requests a day can\'t be below 0.').max(200, 'At most 200 requests a day.'),
+})
+
+const ClockSchema = z.object({ since: z.string().nullable(), lastDay: z.string().nullable() })
+
 /** Gmail on, both read tools on, nothing beyond them, the newest 50, and no check at start-up. */
 export const DEFAULT_EMAIL: EmailSettings = {
   enabled: true,
@@ -197,7 +207,36 @@ export class SettingsStore {
       email: this.email(),
       model: this.model(),
       funded: this.funded(),
+      routine: this.routine(),
     }
+  }
+
+  routine(): RoutineSettings {
+    return this.read('routine', RoutineSettingsSchema, DEFAULT_ROUTINE)
+  }
+
+  /** Saves the routine. Switched on or given a new time, it starts from the next time that comes round. */
+  setRoutine(value: unknown): RoutineSettings {
+    const before = this.routine()
+    const parsed = RoutineSettingsSchema.parse(value)
+    this.write('routine', parsed)
+    if (parsed.enabled && (!before.enabled || before.time !== parsed.time)) this.setRoutineClock({ since: now(), lastDay: this.routineClock().lastDay })
+    return parsed
+  }
+
+  routineClock(): RoutineClock {
+    return this.read('routine.clock', ClockSchema, { since: null, lastDay: null })
+  }
+
+  setRoutineClock(clock: RoutineClock): void {
+    this.write('routine.clock', clock)
+  }
+
+  /** The user's own email address, from their saved answer to a form's Email. */
+  ownEmail(): string | null {
+    const row = this.db.prepare("SELECT answer FROM answers WHERE question_key IN ('email', 'email address', 'your email') ORDER BY question_key = 'email' DESC LIMIT 1").get() as { answer: string } | undefined
+    const email = row?.answer.trim() ?? ''
+    return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? email : null
   }
 
   /** What the funding hunt keeps and how founders are written to, with anything a newer release added at its default. */

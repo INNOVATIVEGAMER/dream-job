@@ -481,6 +481,43 @@ const MIGRATIONS: Migration[] = [
       ALTER TABLE funded ADD COLUMN starred INTEGER NOT NULL DEFAULT 0;
       ALTER TABLE funded ADD COLUMN place TEXT;
     `),
+
+  // The daily routine: a run whose steps are runs of their own, the jobs it left for the user,
+  // the accounts it made on careers sites, and the people a message would not reach.
+  db =>
+    db.exec(`
+      ALTER TABLE runs ADD COLUMN parent_id INTEGER;
+      ALTER TABLE run_lanes ADD COLUMN child_id INTEGER;
+      CREATE INDEX runs_parent ON runs (parent_id);
+      ALTER TABLE applications ADD COLUMN reviewed INTEGER NOT NULL DEFAULT 1;
+
+      CREATE TABLE left_jobs (
+        job_id INTEGER PRIMARY KEY REFERENCES jobs (id) ON DELETE CASCADE,
+        run_id INTEGER,
+        at TEXT NOT NULL,
+        reason TEXT NOT NULL,
+        need TEXT NOT NULL,
+        questions TEXT NOT NULL DEFAULT '[]',
+        tries INTEGER NOT NULL DEFAULT 1
+      );
+
+      CREATE TABLE accounts (
+        id INTEGER PRIMARY KEY,
+        host TEXT NOT NULL UNIQUE,
+        email TEXT NOT NULL,
+        how TEXT NOT NULL,
+        secret TEXT,
+        made TEXT NOT NULL,
+        used TEXT NOT NULL
+      );
+
+      CREATE TABLE message_tries (
+        person_id INTEGER PRIMARY KEY REFERENCES people (id) ON DELETE CASCADE,
+        tries INTEGER NOT NULL,
+        last TEXT NOT NULL,
+        why TEXT NOT NULL
+      );
+    `),
 ]
 
 type StepRow = { id: number; at: string; kind: string; text: string }
