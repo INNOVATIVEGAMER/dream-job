@@ -43,6 +43,7 @@ export async function checkAccepted(): Promise<void> {
 type Command = { key: string; label: string; icon: ReactNode; shortcut?: string; run: () => void }
 
 const RUN: Command[] = [
+  { key: 'routine', label: 'Run the daily routine now', icon: <ClockCounterClockwiseIcon />, run: () => void attempt(() => api.routine.start()).then(id => id && go('/routine')) },
   { key: 'hunt', label: 'Start a hunt', icon: <MagnifyingGlassIcon />, shortcut: 'H', run: () => go('/hunt') },
   { key: 'funding', label: 'Start a funding hunt', icon: <RocketIcon />, run: () => go('/hunt/funded') },
   { key: 'review', label: 'Review emails to founders', icon: <EnvelopeIcon />, run: () => go('/funded/review') },

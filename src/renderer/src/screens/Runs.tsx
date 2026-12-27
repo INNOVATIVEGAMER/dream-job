@@ -6,6 +6,7 @@ import {
   CaretRightIcon,
   ChatCircleIcon,
   CheckCircleIcon,
+  ClockCounterClockwiseIcon,
   DotOutlineIcon,
   EnvelopeIcon,
   ListChecksIcon,
@@ -25,10 +26,12 @@ import { go } from '../lib/router'
 import { ErrorNote, Group, Hidden, Loading, Numbers, Page, RunStatusBadge } from '../ui/common'
 import { Button, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, Tabs, TabsList, TabsTrigger } from '../ui/nx'
 import { useAppStatus } from '../lib/status'
+import { RoutineScreen } from './Routine'
 import { FormView } from './run/Form'
 import { RunView } from './run/RunScreen'
 
 const FLOW_ICON: Record<string, ReactNode> = {
+  routine: <ClockCounterClockwiseIcon size={14} />,
   hunt: <MagnifyingGlassIcon size={14} />,
   apply: <PaperPlaneTiltIcon size={14} />,
   check: <ListChecksIcon size={14} />,
@@ -54,6 +57,7 @@ function RunPage({ id }: { id: number }): JSX.Element {
   if (detail.error) return <Page title={`Run ${id}`} crumbs={crumbs}><ErrorNote text={detail.error} /></Page>
   if (!detail.data) return <Page title={`Run ${id}`} crumbs={crumbs}><Loading /></Page>
   const { summary, events, state } = detail.data
+  if (summary.flow === 'routine') return <RoutineScreen id={summary.id} />
   // A hunt, or a run of several sessions, shows as it ran: the run going now from the live state, a past one from what was saved.
   const shown = live?.id === summary.id ? live : state
   if (shown && (shown.flow === 'hunt' || shown.flow === 'funding' || shown.flow === 'send' || shown.lanes.length > 1)) {

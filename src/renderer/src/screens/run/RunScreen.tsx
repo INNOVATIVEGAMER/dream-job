@@ -21,6 +21,7 @@ import {
   XCircleIcon,
 } from '@phosphor-icons/react'
 
+import type { LeftJob } from '../../../../shared/routine'
 import { DISCARD_REASON_NAMES, SOURCE_NAMES, WORK_MODE_NAMES } from '../../../../shared/types'
 import type { JobRow, LaneStatus, RunEvent, RunLane, RunState } from '../../../../shared/types'
 import { api } from '../../lib/api'
@@ -51,6 +52,7 @@ import {
   TableHeader,
   TableRow,
 } from '../../ui/nx'
+import { JobsTable, LeftTable, RoutineScreen } from '../Routine'
 import { RunCardView } from './Cards'
 import { FormView } from './Form'
 import { FundedTables, SentByRun, useFundedRun } from './FundedTables'
@@ -145,11 +147,32 @@ function LaneForm({ lane }: { lane: RunLane }): JSX.Element | null {
 type HuntJobs = { added: JobRow[]; discarded: JobRow[] }
 
 /** What a hunt added and what it ruled out, kept current as it goes. Empty for any other run. */
-function useHuntJobs(runId: number, isHunt: boolean): HuntJobs {
+export function useHuntJobs(runId: number, isHunt: boolean): HuntJobs {
   const none = (): Promise<JobRow[]> => Promise.resolve([])
   const added = useData(() => (isHunt ? api.runs.jobs(runId) : none()), [runId, isHunt], ['jobs'])
   const discarded = useData(() => (isHunt ? api.runs.discarded(runId) : none()), [runId, isHunt], ['jobs'])
   return { added: added.data ?? [], discarded: discarded.data ?? [] }
+}
+
+type ApplyJobs = { applied: JobRow[]; left: LeftJob[] }
+
+/** What an apply run sent and what it left for the user, kept current as it goes. Empty for any other run. */
+function useApplyJobs(runId: number, isApply: boolean): ApplyJobs {
+  const applied = useData(() => (isApply ? api.runs.applied(runId) : Promise.resolve([] as JobRow[])), [runId, isApply], ['jobs'])
+  const left = useData(() => (isApply ? api.routine.left(runId) : Promise.resolve([] as LeftJob[])), [runId, isApply], ['jobs', 'routine', 'answers'])
+  return { applied: applied.data ?? [], left: left.data ?? [] }
+}
+
+/** Every application of a run together: the ones left for the user first, then the ones that went out. */
+function ApplyTables({ jobs, live }: { jobs: ApplyJobs; live: boolean }): JSX.Element {
+  return (
+    <>
+      <Group title={`Left for you ${jobs.left.length}`}>{jobs.left.length ? <LeftTable left={jobs.left} /> : quiet(live ? 'Nothing so far.' : 'Nothing.')}</Group>
+      <Group title={`Applied ${jobs.applied.length}`}>
+        {jobs.applied.length ? <JobsTable jobs={jobs.applied} label="Applied by this run" badge={job => <StatusBadge status={job.status} />} /> : quiet(live ? 'Nothing yet.' : 'Nothing went out.')}
+      </Group>
+    </>
+  )
 }
 
 /** A job's company, opening the company, and its role, opening the job. */
@@ -255,7 +278,7 @@ function DiscardedTable({ jobs, live, withPortal }: { jobs: JobRow[]; live: bool
 }
 
 /** A hunt's added and discarded jobs: every portal's, or one portal's. */
-function HuntTables({ jobs, portal, live }: { jobs: HuntJobs; portal: string | null; live: boolean }): JSX.Element {
+export function HuntTables({ jobs, portal, live }: { jobs: HuntJobs; portal: string | null; live: boolean }): JSX.Element {
   const mine = (job: JobRow): boolean => !portal || job.portal === portal
   const added = jobs.added.filter(mine)
   const discarded = jobs.discarded.filter(mine)
@@ -375,7 +398,7 @@ const ENDED: Record<'done' | 'failed' | 'stopped', { title: Record<'hunt' | 'oth
 }
 
 /** Across the top once a run has ended, live or in history: how it came out, and what to do next. */
-function EndedBanner({ run, presentation = 'banner' }: { run: RunState; presentation?: 'banner' | 'card' }): JSX.Element {
+function EndedBanner({ run, presentation = 'banner', hasNext = true }: { run: RunState; presentation?: 'banner' | 'card'; hasNext?: boolean }): JSX.Element {
   const ended = ENDED[run.status === 'done' || run.status === 'failed' ? run.status : 'stopped']
   return (
     <Alert variant={ended.variant} presentation={presentation} layout="inline" role="status">
@@ -384,9 +407,11 @@ function EndedBanner({ run, presentation = 'banner' }: { run: RunState; presenta
         <AlertTitle>{ended.title[run.flow === 'hunt' || run.flow === 'funding' ? 'hunt' : 'other']}</AlertTitle>
         {run.result && <AlertDescription>{run.result}</AlertDescription>}
       </AlertContent>
-      <div className="nx:flex nx:flex-wrap nx:gap-2">
-        <NextSteps run={run} />
-      </div>
+      {hasNext && (
+        <div className="nx:flex nx:flex-wrap nx:gap-2">
+          <NextSteps run={run} />
+        </div>
+      )}
     </Alert>
   )
 }
@@ -421,12 +446,14 @@ function OneSession({ run }: { run: RunState }): JSX.Element {
   const isFunding = run.flow === 'funding'
   const jobs = useHuntJobs(run.id, isHunt)
   const funded = useFundedRun(run.id, isFunding)
+  const { left } = useApplyJobs(run.id, run.flow === 'apply' && !busy)
   return (
     <RunBody
       wide={isHunt || isFunding}
       main={
         <>
-          {run.card ? <RunCardView card={run.card} form={lane.form} /> : busy ? <Now lane={lane} /> : <EndedBanner run={run} presentation="card" />}
+          {run.card ? <RunCardView card={run.card} /> : busy ? <Now lane={lane} /> : <EndedBanner run={run} presentation="card" hasNext={!left.length} />}
+          {left.length > 0 && <Group title="Left for you"><LeftTable left={left} /></Group>}
           <LaneForm lane={lane} />
           {isHunt && <HuntTables jobs={jobs} portal={lane.portal} live={busy} />}
           {isFunding && <FundedTables funded={funded} source={lane.portal} live={busy} />}
@@ -475,7 +502,7 @@ const GROUPS: { title: string; has: (lane: RunLane) => boolean }[] = [
 
 function laneLine(lane: RunLane): string {
   if (lane.status === 'queued') return 'Starts when a session frees up'
-  if (lane.status === 'waiting') return lane.card?.kind === 'review' ? 'Review and submit' : lane.card?.kind === 'approve' ? 'Approve your answers' : 'Needs you'
+  if (lane.status === 'waiting') return lane.card?.kind === 'approve' ? 'Approve your answers' : 'Needs you'
   if (isActive(lane.status)) return lane.progress ? `${lane.progress.label}, ${lane.progress.done} of ${lane.progress.total}` : (lane.last ?? 'Starting')
   return lane.result ?? lane.last ?? ''
 }
@@ -497,15 +524,17 @@ function ManySessions({ run }: { run: RunState }): JSX.Element {
   const busy = isActive(run.status)
   const isHunt = run.flow === 'hunt'
   const isFunding = run.flow === 'funding'
-  // A hunt of either kind has Overall: what every session found, together.
-  const hasOverall = isHunt || isFunding
+  const isApply = run.flow === 'apply'
+  // A hunt of either kind and an apply run have Overall: what every session came to, together.
+  const hasOverall = isHunt || isFunding || isApply
   const jobs = useHuntJobs(run.id, isHunt)
   const funded = useFundedRun(run.id, isFunding)
+  const applies = useApplyJobs(run.id, isApply)
 
   const waiting = run.lanes.find(one => one.status === 'waiting')
   const lane = run.lanes.find(one => one.key === picked) ?? waiting ?? run.lanes.find(one => one.status === 'running') ?? run.lanes[0]!
-  // A hunt opens on Overall, unless a session needs the user.
-  const overall = hasOverall && (picked === OVERALL || (picked === null && !waiting))
+  // It opens on Overall, unless a session needs the user; an apply run once it ends, and on the form being filled until then.
+  const overall = hasOverall && (picked === OVERALL || (picked === null && !waiting && !(isApply && busy)))
   const done = run.lanes.filter(one => !isActive(one.status) && one.status !== 'queued').length
 
   return (
@@ -528,7 +557,9 @@ function ManySessions({ run }: { run: RunState }): JSX.Element {
             <span className="nx:flex nx:flex-col nx:min-w-0 nx:flex-1">
               <span className="nx:typography-label-default">Overall</span>
               <span className="nx:typography-body-small nx:text-muted-foreground">
-                {isFunding
+                {isApply
+                  ? `${applies.applied.length} applied, ${applies.left.length} left for you`
+                  : isFunding
                   ? `Shortlisted ${funded.shortlisted.filter(row => row.stage !== 'ruled-out').length}, ruled out ${funded.ruledOut.filter(row => row.stage === 'ruled-out').length}`
                   : `Added ${jobs.added.length}, discarded ${jobs.discarded.length}`}
               </span>
@@ -569,9 +600,9 @@ function ManySessions({ run }: { run: RunState }): JSX.Element {
             <>
               <div className="nx:flex nx:flex-col nx:min-w-0">
                 <span className="nx:typography-label-default">Overall</span>
-                <Numbers items={[run.subtitle ?? '', isFunding ? 'Every source' : 'Every portal'].filter(Boolean)} />
+                <Numbers items={isApply ? ['Every job'] : [run.subtitle ?? '', isFunding ? 'Every source' : 'Every portal'].filter(Boolean)} />
               </div>
-              {isFunding ? <FundedTables funded={funded} source={null} live={busy} /> : <HuntTables jobs={jobs} portal={null} live={busy} />}
+              {isApply ? <ApplyTables jobs={applies} live={busy} /> : isFunding ? <FundedTables funded={funded} source={null} live={busy} /> : <HuntTables jobs={jobs} portal={null} live={busy} />}
             </>
           ) : (
             <>
@@ -596,7 +627,7 @@ function ManySessions({ run }: { run: RunState }): JSX.Element {
                 </div>
               </div>
               {lane.card ? (
-                <RunCardView card={lane.card} form={lane.form} />
+                <RunCardView card={lane.card} />
               ) : isActive(lane.status) ? (
                 <Now lane={lane} />
               ) : (
@@ -631,6 +662,8 @@ export function RunView({ run }: { run: RunState }): JSX.Element {
 export function RunScreen(): JSX.Element {
   const status = useAppStatus()
   const run = status?.run
+  // A step of the daily routine shows inside the routine.
+  if (status?.routine?.status === 'running') return <RoutineScreen id={null} />
 
   if (!run) {
     return (
@@ -658,7 +691,7 @@ export function RunScreen(): JSX.Element {
         busy ? (
           <>
             {!isMany && status?.browser.mode === 'controlled' && (
-              <Button variant="ghost" size="sm" startIcon={<BrowserIcon />} onClick={() => void attempt(() => api.chrome.front())}>
+              <Button variant="ghost" size="sm" startIcon={<BrowserIcon />} onClick={() => void showTab(run.lanes[0]?.key ?? '')}>
                 Show tab
               </Button>
             )}

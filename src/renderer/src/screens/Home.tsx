@@ -3,6 +3,7 @@ import type { JSX, ReactNode } from 'react'
 
 import {
   ChatCircleIcon,
+  ClockCounterClockwiseIcon,
   EnvelopeIcon,
   HandPalmIcon,
   ListChecksIcon,
@@ -22,6 +23,7 @@ import { useData } from '../lib/data'
 import { when } from '../lib/format'
 import { go } from '../lib/router'
 import { useAppStatus } from '../lib/status'
+import { nextText } from './Routine'
 import { openCommandMenu } from '../ui/CommandMenu'
 import { Group, Hidden, Loading, Page, RunStatusBadge } from '../ui/common'
 import {
@@ -43,6 +45,7 @@ import {
 } from '../ui/nx'
 
 const FLOW_ICON: Record<string, ReactNode> = {
+  routine: <ClockCounterClockwiseIcon size={14} />,
   hunt: <MagnifyingGlassIcon size={14} />,
   apply: <PaperPlaneTiltIcon size={14} />,
   check: <ListChecksIcon size={14} />,
@@ -97,7 +100,7 @@ function Row({ icon, title, body, action }: { icon: ReactNode; title: string; bo
 /** Home is an inbox: what needs you first, a few quick actions, then recent runs. */
 export function Home(): JSX.Element {
   const status = useAppStatus()
-  const home = useData(() => api.home(), [], ['jobs', 'people', 'runs', 'settings', 'sites', 'email', 'funded'])
+  const home = useData(() => api.home(), [], ['jobs', 'people', 'runs', 'settings', 'sites', 'email', 'funded', 'routine'])
   const summary = home.data
   const run = status?.run
 
@@ -156,7 +159,7 @@ export function Home(): JSX.Element {
             key="run"
             icon={NEED_ICON.hand}
             title={`${run.title} needs you`}
-            body={run.card?.kind === 'review' ? 'An application is filled and waits for you to submit it' : run.card?.kind === 'approve' ? 'Approve your answers' : 'A card is waiting'}
+            body={run.card?.kind === 'approve' ? 'Approve your answers' : 'A card is waiting'}
             action={
               <Button variant="outline" size="sm" onClick={() => go('/run')}>
                 Review
@@ -217,9 +220,12 @@ export function Home(): JSX.Element {
       <Group
         title="Recent runs"
         action={
-          <Button variant="ghost" size="sm" onClick={() => go('/runs')}>
-            Run history
-          </Button>
+          <span className="nx:flex nx:items-center nx:gap-2">
+            {summary.nextRoutine && status?.routine?.status !== 'running' && <span className="nx:typography-body-small nx:text-muted-foreground">Next routine: {nextText(summary.nextRoutine)}</span>}
+            <Button variant="ghost" size="sm" onClick={() => go('/runs')}>
+              Run history
+            </Button>
+          </span>
         }
       >
         {summary.recentRuns.length === 0 ? (

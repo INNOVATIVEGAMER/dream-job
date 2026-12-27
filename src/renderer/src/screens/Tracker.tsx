@@ -11,6 +11,7 @@ import {
   CircleDashedIcon,
   DotsThreeIcon,
   EnvelopeIcon,
+  HandPalmIcon,
   ListChecksIcon,
   MagnifyingGlassIcon,
   PaperPlaneTiltIcon,
@@ -68,6 +69,7 @@ import { checkPostings, sendRequests } from '../ui/CommandMenu'
 import { fitList, RailFilters, toggled } from '../ui/RailFilters'
 import type { RailFilter } from '../ui/RailFilters'
 import { attempt, ErrorNote, Hidden, Loading, Page, StatusBadge } from '../ui/common'
+import { LeftTable } from './Routine'
 import {
   Badge,
   Button,
@@ -137,8 +139,12 @@ function sameYears(jobs: JobRow[]): number | null {
   return typeof first === 'number' && jobs.every(job => job.minYears === first) ? first : null
 }
 
-/** The tab's number: companies in each view, but jobs in Discarded, which lists jobs. */
-const countOf = (data: CompanyList | undefined, view: TrackerTab): number | string => (data ? (view === 'discarded' ? data.discardedJobs : data.counts[view]) : '')
+/** A place on the rail: a tab, each a set of statuses, or the found jobs left for the user, which are a list of their own. */
+type RailTab = TrackerTab | 'left'
+
+/** The tab's number: companies in each view, but jobs in Discarded and Left for you, which list jobs. */
+const countOf = (data: CompanyList | undefined, view: RailTab): number | string =>
+  data ? (view === 'left' ? data.leftJobs : view === 'discarded' ? data.discardedJobs : data.counts[view]) : ''
 
 function ModeBadge({ mode }: { mode: WorkMode }): JSX.Element {
   return (
@@ -304,9 +310,9 @@ const EXITS: { tab: TrackerTab; icon: JSX.Element }[] = [
   { tab: 'discarded', icon: <ArchiveIcon /> },
 ]
 
-/** The tabs down the left: the pipeline on a line from Found to Offer, Closed and Discarded below it, then the filters. */
-function PipelineRail({ view, data, children }: { view: TrackerTab; data: CompanyList | undefined; children?: ReactNode }): JSX.Element {
-  const item = (tab: TrackerTab, mark: JSX.Element): JSX.Element => {
+/** The tabs down the left: the pipeline on a line from Found to Offer, with the found jobs left for the user under Found, Closed and Discarded below it, then the filters. */
+function PipelineRail({ view, data, children }: { view: RailTab; data: CompanyList | undefined; children?: ReactNode }): JSX.Element {
+  const item = (tab: RailTab, mark: JSX.Element): JSX.Element => {
     const isOn = tab === view
     const count = countOf(data, tab)
     const look = isOn ? 'nx:bg-primary-subtle nx:text-primary-subtle-foreground' : `nx:bg-transparent nx:hover:bg-background-hover ${count === 0 ? 'nx:text-muted-foreground' : 'nx:text-foreground'}`
@@ -321,7 +327,7 @@ function PipelineRail({ view, data, children }: { view: TrackerTab; data: Compan
         <span aria-hidden="true" className="nx:flex nx:w-4 nx:shrink-0 nx:justify-center">
           {mark}
         </span>
-        <span className="nx:flex-1 nx:min-w-0 nx:truncate">{TRACKER_VIEW_NAMES[tab]}</span>
+        <span className="nx:flex-1 nx:min-w-0 nx:truncate">{tab === 'left' ? 'Left for you' : TRACKER_VIEW_NAMES[tab]}</span>
         <span className={`nx:typography-body-small nx:tabular-nums ${isOn ? '' : 'nx:text-muted-foreground'}`}>{count}</span>
       </button>
     )
@@ -330,13 +336,19 @@ function PipelineRail({ view, data, children }: { view: TrackerTab; data: Compan
     const color = tab === view ? 'var(--nx-color-primary-background)' : 'var(--nx-color-muted-foreground)'
     return <span style={{ width: 10, height: 10, boxSizing: 'border-box', borderRadius: 999, border: `2px solid ${color}`, background: tab === view ? color : 'var(--nx-color-background)' }} />
   }
+  // Covers the pipeline's line behind it, as the dots do.
+  const hand = (
+    <span className={`nx:inline-flex nx:py-0.5 ${view === 'left' ? '' : 'nx:bg-background'} ${data?.leftJobs ? 'nx:text-warning-subtle-foreground' : ''}`}>
+      <HandPalmIcon size={14} />
+    </span>
+  )
   return (
     <aside className="nx:w-[220px] nx:shrink-0 nx:box-border nx:border-r-default nx:border-border-default">
       <nav aria-label="Tracker tabs and filters" className="nx:sticky nx:top-12 nx:max-h-[calc(100svh-3rem)] nx:overflow-y-auto nx:box-border nx:flex nx:flex-col nx:gap-1 nx:px-2 nx:py-3">
         <span className="nx:typography-label-small nx:text-muted-foreground nx:px-2 nx:py-1">Pipeline</span>
         <div className="nx:relative nx:flex nx:flex-col nx:gap-[2px]">
           <span aria-hidden="true" className="nx:absolute nx:left-[15px] nx:top-[18px] nx:bottom-[18px] nx:w-[2px] nx:bg-border-default" />
-          {PIPELINE.map(tab => item(tab, dot(tab)))}
+          {PIPELINE.flatMap(tab => (tab === 'found' ? [item(tab, dot(tab)), item('left', hand)] : [item(tab, dot(tab))]))}
         </div>
         <div aria-hidden="true" className="nx:h-px nx:mx-2 nx:my-3 nx:bg-border-default" />
         <span className="nx:typography-label-small nx:text-muted-foreground nx:px-2 nx:py-1">Out of the pipeline</span>
@@ -411,6 +423,62 @@ export function TrackerRoute({ part }: { part?: string }): JSX.Element {
     if (part !== view && part !== 'new') replace(`/tracker/${view}`)
   }, [part, view])
   return <Tracker adding={part === 'new'} view={view} />
+}
+
+/** What the tracker's top bar offers on every tab. */
+function TrackerActions({ onAdd }: { onAdd: () => void }): JSX.Element {
+  return (
+    <>
+      <Button variant="ghost" size="sm" startIcon={<EnvelopeIcon />} onClick={() => go('/email')}>
+        Update from Gmail
+      </Button>
+      <Button variant="outline" size="sm" startIcon={<PlusIcon />} onClick={onAdd}>
+        Add job
+      </Button>
+    </>
+  )
+}
+
+const metaOf = (data: CompanyList | undefined): string | undefined => (data ? `${plural(data.totalCompanies, 'company', 'companies')} · ${plural(data.totalJobs, 'job')}` : undefined)
+
+/** Left for you, at `/tracker/left`: the found jobs an apply run or the daily routine could not finish on its own. They stay in Found too. */
+export function LeftTab(): JSX.Element {
+  const left = useData(() => api.routine.left(null), [], ['routine', 'jobs', 'answers'])
+  // Only the rail's numbers are used, which are the same whatever the view: the shortest one is read.
+  const list = useData(() => api.tracker.companies({ ...NO_FILTERS.filters, view: 'offer', modes: [] }), [], ['jobs', 'people', 'routine'])
+  return (
+    <Page title="Tracker" meta={metaOf(list.data)} layout="list" actions={<TrackerActions onAdd={() => go('/tracker/new')} />}>
+      <div className="nx:flex nx:flex-1 nx:items-stretch nx:min-h-0">
+        <PipelineRail view="left" data={list.data} />
+        <div className="nx:flex-1 nx:min-w-0">
+          <div className="nx:flex nx:items-baseline nx:gap-2 nx:min-h-13 nx:box-border nx:px-4 nx:py-4">
+            <span className="nx:typography-label-default">Left for you</span>
+            {left.data && <span className="nx:typography-body-small nx:text-muted-foreground">{plural(left.data.length, 'job')}</span>}
+          </div>
+          <div className="nx:px-2 nx:pb-24">
+            {left.error ? (
+              <ErrorNote text={left.error} />
+            ) : !left.data ? (
+              <div className="nx:p-4">
+                <Loading />
+              </div>
+            ) : left.data.length ? (
+              <LeftTable left={left.data} />
+            ) : (
+              <div className="nx:p-8">
+                <EmptyState>
+                  <EmptyStateHeader>
+                    <EmptyStateTitle>Nothing is left for you</EmptyStateTitle>
+                    <EmptyStateDescription>Applications with a step only you can do land here.</EmptyStateDescription>
+                  </EmptyStateHeader>
+                </EmptyState>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    </Page>
+  )
 }
 
 /** The tracker, company first: each company with its jobs as rows beneath it. Discarded lists jobs, with why. */
@@ -648,18 +716,9 @@ function Tracker({ adding = false, view }: { adding?: boolean; view: TrackerTab 
   return (
     <Page
       title="Tracker"
-      meta={data ? `${plural(data.totalCompanies, 'company', 'companies')} · ${plural(data.totalJobs, 'job')}` : undefined}
+      meta={metaOf(data)}
       layout="list"
-      actions={
-        <>
-          <Button variant="ghost" size="sm" startIcon={<EnvelopeIcon />} onClick={() => go('/email')}>
-            Update from Gmail
-          </Button>
-          <Button variant="outline" size="sm" startIcon={<PlusIcon />} onClick={() => setAdding(true)}>
-            Add job
-          </Button>
-        </>
-      }
+      actions={<TrackerActions onAdd={() => setAdding(true)} />}
     >
       <div className="nx:flex nx:flex-1 nx:items-stretch nx:min-h-0">
         <PipelineRail view={view} data={data}>

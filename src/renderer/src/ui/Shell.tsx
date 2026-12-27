@@ -15,6 +15,7 @@ import {
   WarningIcon,
 } from '@phosphor-icons/react'
 
+import { ROUTINE_STEP_NAMES } from '../../../shared/routine'
 import type { AppStatus } from '../../../shared/types'
 import { api } from '../lib/api'
 import { useData } from '../lib/data'
@@ -68,10 +69,14 @@ function lanesLine(run: NonNullable<AppStatus['run']>): string {
 
 /** The run going now, in the sidebar; no run, no group. */
 function RunningNow({ status, section }: { status: AppStatus | null; section: string }): JSX.Element | null {
-  const run = status?.run
-  if (!run || (run.status !== 'running' && run.status !== 'waiting')) return null
-  const line =
-    run.lanes.length > 1
+  const routine = status?.routine?.status === 'running' ? status.routine : null
+  const live = status?.run
+  const run = live && (live.status === 'running' || live.status === 'waiting') ? live : null
+  if (!run && !routine) return null
+  const step = routine?.steps.find(one => one.status === 'running')
+  const line = !run
+    ? 'Starting the next step'
+    : run.lanes.length > 1
       ? lanesLine(run)
       : run.status === 'waiting'
         ? 'Needs you'
@@ -85,9 +90,9 @@ function RunningNow({ status, section }: { status: AppStatus | null; section: st
         <SidebarMenu>
           <SidebarMenuItem>
             <SidebarMenuButton size="lg" isActive={section === 'run'} onClick={() => go('/run')}>
-              {run.status === 'waiting' ? <HandPalmIcon /> : <Spinner />}
+              {run?.status === 'waiting' ? <HandPalmIcon /> : <Spinner />}
               <div className="nx:flex nx:flex-col nx:min-w-0">
-                <span className="nx:typography-label-default nx:truncate">{run.title}</span>
+                <span className="nx:typography-label-default nx:truncate">{routine ? `Routine: ${step ? ROUTINE_STEP_NAMES[step.key] : 'starting'}` : run?.title}</span>
                 <span className="nx:typography-body-small nx:text-nav-muted-foreground nx:truncate">{line}</span>
               </div>
             </SidebarMenuButton>
@@ -181,7 +186,7 @@ export function Shell({ section, children }: { section: string; children: ReactN
     { to: '/runs', label: 'Run history', icon: <ClockCounterClockwiseIcon />, match: 'runs' },
   ]
   // A company, a job, its people, and the email check that moves jobs on all sit under Tracker.
-  const navSection = ['job', 'company', 'email'].includes(section) ? 'tracker' : section
+  const navSection = ['job', 'company', 'email'].includes(section) ? 'tracker' : section === 'routine' ? 'runs' : section
 
   return (
     <SidebarProvider>

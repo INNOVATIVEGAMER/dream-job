@@ -83,10 +83,11 @@ import {
   Textarea,
 } from '../../ui/nx'
 import { FundedSection } from './FundedSection'
+import { RoutineSection } from './RoutineSection'
 import { PreferencesForm } from './PreferencesForm'
 import { linkRows, ProjectsList, RolesList } from './ProfileParts'
 
-type Key = 'profile' | 'resume' | 'answers' | 'preferences' | 'message' | 'funded' | 'accounts' | Portal | 'gmail'
+type Key = 'profile' | 'resume' | 'answers' | 'preferences' | 'message' | 'funded' | 'routine' | 'accounts' | Portal | 'gmail'
 
 const NAV: { group: string; items: { key: Key; label: string; to: string }[] }[] = [
   {
@@ -103,6 +104,7 @@ const NAV: { group: string; items: { key: Key; label: string; to: string }[] }[]
       { key: 'preferences', label: 'Preferences', to: '/settings/preferences' },
       { key: 'message', label: 'Referral message', to: '/settings/message' },
       { key: 'funded', label: 'Funded outreach', to: '/settings/funded' },
+      { key: 'routine', label: 'Daily routine', to: '/settings/routine' },
     ],
   },
   {
@@ -642,6 +644,39 @@ function ModelRow(): JSX.Element {
   )
 }
 
+/** The accounts the daily routine made on careers sites, each with its password to copy. */
+function MadeAccounts(): JSX.Element | null {
+  const accounts = useData(() => api.routine.accounts(), [], ['sites'])
+  if (!accounts.data?.length) return null
+  const copy = async (id: number): Promise<void> => navigator.clipboard.writeText(await api.routine.password(id))
+  return (
+    <section className="nx:flex nx:flex-col nx:gap-2">
+      <span className="nx:typography-label-caps nx:text-muted-foreground">Accounts the routine made</span>
+      <ListBox label="Accounts the routine made">
+        {accounts.data.map(account => (
+          <ListRow
+            key={account.id}
+            title={account.host}
+            detail={`${account.email}${account.how === 'google' ? ', with Google' : ''}`}
+            actions={
+              <>
+                {account.how === 'password' && (
+                  <Button variant="outline" size="sm" onClick={() => void attempt(() => copy(account.id), 'Password copied')}>
+                    Copy password
+                  </Button>
+                )}
+                <Button variant="ghost" size="sm" onClick={() => void attempt(() => api.routine.forget(account.id), `Forgot ${account.host}`)}>
+                  Forget
+                </Button>
+              </>
+            }
+          />
+        ))}
+      </ListBox>
+    </section>
+  )
+}
+
 function AccountsSection(): JSX.Element {
   const status = useAppStatus()
   const sites = useData(() => api.settings.sites(), [], ['sites'])
@@ -652,7 +687,7 @@ function AccountsSection(): JSX.Element {
 
   return (
     <>
-      <Head title="Accounts" tip="Signing in is always yours: the app opens the page in its Chrome and you type. Claude never types a password or a code." />
+      <Head title="Accounts" tip="Signing in to these is always yours: the app opens the page in its Chrome and you type." />
       <ListBox label="Accounts">
         <ListRow
           media={<TerminalWindowIcon size={18} />}
@@ -720,6 +755,7 @@ function AccountsSection(): JSX.Element {
           )
         })}
       </ListBox>
+      <MadeAccounts />
       {info.data && <span className="nx:typography-body-small nx:text-muted-foreground nx:truncate">Chrome profile: {info.data.profileDir}</span>}
     </>
   )
@@ -909,6 +945,8 @@ function Section({ active, settings }: { active: Key; settings: SettingsValue })
       return <MessageSection settings={settings} />
     case 'funded':
       return <FundedSection settings={settings} />
+    case 'routine':
+      return <RoutineSection settings={settings} />
     case 'accounts':
       return <AccountsSection />
     case 'gmail':

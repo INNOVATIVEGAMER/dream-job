@@ -10,14 +10,6 @@ import { Badge, Button, Field, FieldLabel, FieldRequiredIndicator, Input, Select
 /** How long after the last key an answer you are typing is handed over. */
 const TYPING_MS = 700
 
-/** Answers typed and not yet handed to the main process: sending the application waits for them. */
-const unsaved = new Set<() => Promise<void>>()
-
-/** Hands over every answer still being typed. */
-export const flushForm = async (): Promise<void> => {
-  await Promise.all([...unsaved].map(save => save()))
-}
-
 type Waiting = { value: string; timer: ReturnType<typeof setTimeout> | null; isSending: boolean }
 
 /**
@@ -43,13 +35,8 @@ function useAnswer(laneKey: string, field: FormField): { draft: string; change: 
     if (!waiting.current) setDraft(held)
   }, [held])
 
-  useEffect(() => {
-    unsaved.add(flush)
-    return () => {
-      unsaved.delete(flush)
-      void flush()
-    }
-  }, [flush])
+  // Leaving the form hands over what is still being typed.
+  useEffect(() => () => void flush(), [flush])
 
   const change = (value: string, isTyped: boolean): void => {
     setDraft(value)

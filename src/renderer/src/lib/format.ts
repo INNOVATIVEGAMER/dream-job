@@ -43,12 +43,13 @@ export function tokens(n: number): string {
   return String(n)
 }
 
-/** "6 min", "1 min 20 s" or "40 s". */
+/** "3 h 52 min", "6 min", "1 min 20 s" or "40 s". */
 export function duration(ms: number): string {
   const seconds = Math.round(ms / 1000)
   if (seconds < 60) return `${seconds} s`
   const minutes = Math.floor(seconds / 60)
   const rest = seconds % 60
+  if (minutes >= 60) return minutes % 60 ? `${Math.floor(minutes / 60)} h ${minutes % 60} min` : `${minutes / 60} h`
   return minutes < 10 && rest ? `${minutes} min ${rest} s` : `${minutes} min`
 }
 

@@ -13,10 +13,11 @@ import { HuntStart } from './screens/HuntStart'
 import { JobScreen } from './screens/Job'
 import { NeverShow } from './screens/NeverShow'
 import { Onboarding } from './screens/onboarding/Onboarding'
+import { RoutineScreen } from './screens/Routine'
 import { RunScreen } from './screens/run/RunScreen'
 import { Runs } from './screens/Runs'
 import { Settings } from './screens/settings/Settings'
-import { TrackerRoute } from './screens/Tracker'
+import { LeftTab, TrackerRoute } from './screens/Tracker'
 import { ErrorNote, Loading } from './ui/common'
 import { Shell } from './ui/Shell'
 
@@ -24,7 +25,7 @@ function Screen({ route }: { route: string[] }): JSX.Element {
   const [section = 'home', first, second] = route
   switch (section) {
     case 'tracker':
-      return <TrackerRoute part={first} />
+      return first === 'left' ? <LeftTab /> : <TrackerRoute part={first} />
     case 'job':
       return <JobScreen id={Number(first)} />
     case 'company':
@@ -35,6 +36,8 @@ function Screen({ route }: { route: string[] }): JSX.Element {
       return <FundedRoute part={first} />
     case 'email':
       return first ? <EmailDone runId={Number(first)} /> : <EmailStart />
+    case 'routine':
+      return <RoutineScreen id={null} />
     case 'run':
       return <RunScreen />
     case 'runs':

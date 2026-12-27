@@ -111,7 +111,7 @@ function SentApplication({ application }: { application: Application }): JSX.Ele
         items={[
           day(application.sent),
           APPLY_ROUTE_NAMES[application.route] ?? application.route,
-          application.byUser ? 'You pressed submit in Chrome' : 'Sent after your review',
+          application.byUser ? 'You pressed submit in Chrome' : application.isReviewed ? 'Sent after your review' : 'Sent by the app',
           ...(application.runId
             ? [
                 <button key="run" type="button" className="nx:bg-transparent nx:border-0 nx:p-0 nx:cursor-pointer nx:typography-body-small nx:text-muted-foreground nx:underline" onClick={() => go(`/runs/${application.runId}`)}>
