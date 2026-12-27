@@ -49,7 +49,11 @@ Up to 5 at a time, from your resume and your saved answers.
 
 <img src=".github/assets/readme-apply.png" alt="The Found tab with five jobs at four companies picked, and a bar to apply to them, send connection requests, refresh connections, check the postings, set a status or discard them">
 
-Easy Apply, the boards' own forms, and company career sites. Each filled form shows in the app, whole: change any answer there, then press Submit. What went out is kept with the job.
+Easy Apply, the boards' own forms, and company career sites. It fills in each form and sends it without stopping. You can watch the form fill in and change an answer before it goes, and what went out is kept with the job.
+
+It doesn't ask about pay, contract type or city: picking a job settles that. A question you answered on an earlier application is answered the same way. On a careers site it signs in with your Google account, or makes an account with your email and a password it keeps locked with your keychain, reads the code the site emails you, and writes a cover letter as a PDF where one is asked for.
+
+What only you can do is listed under **Left for you** in the tracker, right below Found: a CAPTCHA with the rest of the form filled in, a question with no saved answer, a page it can't read. Press Apply on one of those and it stops for you at that step only.
 
 ## A referral path at every company.
 
@@ -58,6 +62,14 @@ It finds who you know, connects with who you don't, then asks in your own words.
 <img src=".github/assets/readme-referral.png" alt="The Ask for a referral window at a company: the job, the three people connected there picked, the people not connected yet greyed out, and a preview of the saved message as it will be sent">
 
 Blank connection requests to up to 10 new people per company, never with a note. Once they accept, your saved referral message goes word for word to the people you pick. No ask goes out for a job more than a year past your experience, or where a recruiting firm doesn't name who is hiring.
+
+## Or let it run every day.
+
+Set a time in Settings, Daily routine, and it does the whole search on its own, without asking you.
+
+It checks your email, sees who accepted your requests, sends your referral message, hunts, applies to every job it found, and sends connection requests at those companies. Referral messages are spread out: companies take turns, two a day at most each. Requests stop at the number you set, or when LinkedIn says you reached its limit.
+
+It is off until you turn it on. The app has to be open: with the routine on, the installed app opens when you log in and stays open with its window closed. If your computer is asleep at the time, it starts when it wakes.
 
 ## Funded startups. Before the job is posted.
 
@@ -83,15 +95,15 @@ Cmd J opens a chat on any screen. It reads your tracker, changes statuses and no
 
 ## You stay in charge.
 
-- No application goes out until you have read its filled form and pressed Submit.
-- Passwords, one-time codes, CAPTCHAs, payment details and IDs: the run stops and hands Chrome to you.
+- Applications go out without a review: starting an apply run, or turning on the daily routine, is your go-ahead. Stop a run, or discard one job in it, at any time.
+- It never solves a CAPTCHA, never enters payment details or an ID, never types your own passwords, and never guesses an answer about you. A job that needs one of these is left for you.
 - Claude writes to people in two ways only: your saved referral message, word for word, and emails to people at funded startups, each one read and approved by you first.
 - Sending from Gmail is off until you turn it on. Until then the app fills in each approved email and you press Send.
 
 ## Read this first: the risks
 
 - **LinkedIn and most job boards don't allow automation** in their terms. Using Dream Job breaks them, and they can restrict or close accounts. Bulk connection requests are the most watched.
-- **Everything goes out from your own accounts**, as you.
+- **Everything goes out from your own accounts**, as you. Nobody reads an application before it goes, unless you do.
 - **Cold email from your own Gmail** can land in spam, or get the account limited, when too much goes too fast. The app sends a few a day, a few minutes apart, and only what you approved.
 - **Runs use your Claude plan**, or your API credits if you signed in with a key. A long hunt uses a lot.
 - **No warranty** (Apache 2.0). Not affiliated with any job board, Google or Anthropic.
@@ -112,7 +124,7 @@ Referrals run on LinkedIn, whichever board the job came from.
 
 ## Your data
 
-Everything stays on your computer, in `~/Library/Application Support/dream-job`: your tracker, settings, resume, chats, and the app's Chrome profile, kept apart from your everyday Chrome.
+Everything stays on your computer, in `~/Library/Application Support/dream-job`: your tracker, settings, resume, chats, the passwords of accounts the routine made (locked with your keychain), and the app's Chrome profile, kept apart from your everyday Chrome.
 
 ## Troubleshooting
 
