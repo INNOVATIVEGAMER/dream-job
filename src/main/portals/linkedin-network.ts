@@ -3,6 +3,7 @@ import { basename } from 'node:path'
 import { z } from 'zod'
 
 import { fillTemplate, firstName } from '../../shared/referral'
+import type { Ask } from '../../shared/routine'
 import type { Company } from '../../shared/types'
 import { namedResume, say } from '../browser/tools'
 import type { AnyTool, RunContext } from '../runs/engine'
@@ -10,10 +11,14 @@ import { clickPoint, markSite, portalTool, refuse, SCROLL_TO_END, sleep, waitFor
 
 /*
  * LinkedIn's network tools, written from its live pages:
- * - A company's people are at /company/<slug>/people/?keywords=<words>: one
- *   <li> per person (name, degree, headline, mutual connections) with a
- *   button labelled "Invite <name> to connect", "Follow <name>" (Connect sits
- *   under More) or Message; "Show more results" loads more.
+ * - A company's people are at /company/<slug>/people/: one [role=listitem]
+ *   per person (name, degree, headline, mutual connections) with a button
+ *   labelled "Invite <name> to connect", "Follow <name>" (Connect sits under
+ *   More) or Message. It lists some 75 people at once, whatever the words: its
+ *   own search box leaves for LinkedIn's general search, which finds people
+ *   anywhere, so it is never used. Until December 2026 it was one <li> per
+ *   person, filtered by ?keywords=, with a "Show more results" button: both
+ *   layouts are read.
  * - Connect is a link to /preload/custom-invite/?vanityName=<vanity>, which
  *   opens "Add a note to your invitation?" with Dismiss, Add a note and Send
  *   without a note. The app only ever presses Send without a note.
@@ -55,25 +60,40 @@ const slugOf = (page: string): string | null => {
 
 type Person = { vanity: string; name: string; degree: string; headline: string; action: string }
 
+/** A company's people page, as read: `total` is what it says it holds, `hidden` the people it shows with no name. */
+type Members = { people: Person[]; isNewer: boolean; hidden: number; hasMore: boolean; total: string; notFound: boolean; signedOut: boolean }
+
 export const PEOPLE_SCRIPT = String.raw`(() => {
   const clean = s => (s || '').replace(/\s+/g, ' ').trim();
   const main = document.querySelector('main') || document.body;
   const people = [];
   const seen = new Set();
-  for (const li of main.querySelectorAll('li')) {
-    const a = li.querySelector('a[href*="/in/"]');
+  // On the newer layout a card's link holds the person's name and how far away they are; the faces in the page's
+  // highlights hold no words. A long list marks the names, and then only marked cards count: other lists show people from elsewhere.
+  const NAME = '[data-view-name="pages-people-profile-card-name"][href*="/in/"]';
+  const isMarked = !!main.querySelector(NAME);
+  const worded = card => [...card.querySelectorAll('a[href*="/in/"]')].find(a => /·\s*(1st|2nd|3rd)/.test(a.innerText || ''));
+  const items = [...main.querySelectorAll('[role="listitem"]')];
+  const isNewer = isMarked || items.some(worded) || items.some(card => /^\s*LinkedIn Member\b/.test(card.innerText || ''));
+  for (const card of isNewer ? items : main.querySelectorAll('li')) {
+    const a = !isNewer ? card.querySelector('a[href*="/in/"]') : isMarked ? card.querySelector(NAME) : worded(card);
     if (!a) continue;
     const m = new URL(a.href).pathname.match(/^\/in\/([^/]+)/);
     if (!m || seen.has(m[1])) continue;
-    seen.add(m[1]);
-    const lines = li.innerText.split('\n').map(clean).filter(Boolean);
+    const lines = card.innerText.split('\n').map(clean).filter(Boolean);
+    const button = [...card.querySelectorAll('button, a')].map(b => clean(b.getAttribute('aria-label') || b.innerText)).find(t => /^Invite .* to connect$|^Follow |^Message|^Pending|^Withdraw/.test(t)) || '';
     const degree = ((lines.find(l => /\b(1st|2nd|3rd\+?)\b/.test(l)) || '').match(/\b(1st|2nd|3rd\+?)\b/) || [''])[0];
+    // A face with no words is no card: the person's own card may come later.
+    if (!lines.length) continue;
+    seen.add(m[1]);
     const headline = lines.find((l, i) => i > 0 && !/degree connection|^·|mutual connection|followers|^(Connect|Follow|Message|Pending)$/.test(l)) || '';
-    const button = [...li.querySelectorAll('button, a')].map(b => clean(b.getAttribute('aria-label') || b.innerText)).find(t => /^Invite .* to connect$|^Follow |^Message|^Pending/.test(t)) || '';
-    const action = /^Invite/.test(button) ? 'connect' : /^Follow/.test(button) ? 'follow' : /^Pending/.test(button) ? 'pending' : /^Message/.test(button) ? 'message' : '';
-    people.push({ vanity: decodeURIComponent(m[1]), name: lines[0] || '', degree, headline, action });
+    const action = /^Invite/.test(button) ? 'connect' : /^Follow/.test(button) ? 'follow' : /^(Pending|Withdraw)/.test(button) ? 'pending' : /^Message/.test(button) ? 'message' : '';
+    people.push({ vanity: decodeURIComponent(m[1]), name: lines[0].replace(/\s*·\s*(1st|2nd|3rd\+?)$/, ''), degree, headline, action });
   }
   return {
+    isNewer,
+    // People outside the user's network show with no name or link.
+    hidden: items.filter(card => /^\s*LinkedIn Member\b/.test(card.innerText || '')).length,
     people: people.filter(p => p.name && p.name !== 'LinkedIn Member'),
     hasMore: [...main.querySelectorAll('button')].some(b => /Show more results/i.test(b.innerText)),
     total: (main.innerText.match(/([\d,]+) associated members?/) || ['', ''])[1],
@@ -82,29 +102,70 @@ export const PEOPLE_SCRIPT = String.raw`(() => {
   };
 })()`
 
+/** How many people the page's cards name now, in any layout; the faces in its highlights are not among them. */
+const CARDS = `[...document.querySelectorAll('main [role="listitem"], main li')].filter(card => /^\\s*LinkedIn Member\\b/.test(card.innerText || '') || [...card.querySelectorAll('a[href*="/in/"]')].some(a => (a.innerText || '').trim())).length`
+
+/** Waits for a company's people to show and stop filling in. The list sits below the page's charts, and may wait to be scrolled to. */
+async function membersShown(ctx: RunContext): Promise<void> {
+  const isThere = `${CARDS} > 0 || /Page not found|\\b0 associated members|No results/i.test(document.body.innerText)`
+  if (!(await waitFor(ctx, isThere, 6000))) {
+    await ctx.chrome.evaluate(SCROLL_TO_END, true)
+    await waitFor(ctx, isThere, 8000)
+  }
+  let before = -1
+  for (let i = 0; i < 8; i++) {
+    const now = await ctx.chrome.evaluate<number>(CARDS, true).catch(() => 0)
+    if (now === before) return
+    before = now
+    await sleep(700)
+  }
+}
+
+/** People put in order of how many of the words their headline holds, the page's own order kept among equals. */
+export function byFit<T extends { headline: string }>(people: readonly T[], keywords: string): T[] {
+  const words = keywords.toLowerCase().split(/[^a-z0-9+#]+/).filter(word => word.length > 1)
+  const fit = (person: T): number => {
+    const text = person.headline.toLowerCase()
+    return words.filter(word => text.includes(word)).length
+  }
+  return people.map((person, i) => ({ person, i, fit: fit(person) })).sort((a, b) => b.fit - a.fit || a.i - b.i).map(one => one.person)
+}
+
 const SHOW_MORE = String.raw`(() => {
   const b = [...(document.querySelector('main') || document.body).querySelectorAll('button')].find(b => /Show more results/i.test(b.innerText));
   if (!b) return { none: true };
-  b.scrollIntoView({ block: 'center' });
+  b.scrollIntoView({ behavior: 'instant', block: 'center' });
   const box = b.getBoundingClientRect();
   return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
 })()`
 
+/** A company's name without what a posting adds to it: "LearnTube.ai (backed by Google)" is "LearnTube.ai". */
+export const plainCompany = (name: string): string => name.replace(/\s*\([^)]*\)/g, '').trim() || name.trim()
+
+/** LinkedIn's company search for exactly this name: left alone it "corrects" Okta to Okra. */
+const companySearchUrl = (name: string): string =>
+  `https://www.linkedin.com/search/results/companies/?${new URLSearchParams({ keywords: plainCompany(name), spellCorrectionEnabled: 'false' }).toString()}`
+
 export const COMPANY_SEARCH = (name: string): string => String.raw`(() => {
-  const wanted = ${JSON.stringify(name.toLowerCase())};
+  const plain = text => (text || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+  const wanted = plain(${JSON.stringify(plainCompany(name))});
   const links = [...(document.querySelector('main') || document.body).querySelectorAll('a[href*="/company/"]')];
-  const pick = links.find(a => (a.innerText || '').trim().toLowerCase() === wanted) || links.find(a => (a.innerText || '').toLowerCase().includes(wanted));
-  if (!pick) return { none: true, seen: links.slice(0, 5).map(a => (a.innerText || '').trim().slice(0, 40)) };
+  // A result's first line is its name; the rest is what it does and where.
+  const nameOf = a => plain((a.innerText || '').trim().split('\n')[0]);
+  const pick = links.find(a => nameOf(a) === wanted) || links.find(a => nameOf(a).startsWith(wanted + ' '));
+  if (!pick || !wanted) return { none: true, seen: [...new Set(links.map(a => (a.innerText || '').trim().split('\n')[0].slice(0, 40)).filter(Boolean))].slice(0, 5) };
   const m = new URL(pick.href).pathname.match(/^\/company\/([^/]+)/);
-  return { slug: m ? m[1] : null, text: (pick.innerText || '').trim().slice(0, 60) };
+  return { slug: m ? m[1] : null, text: (pick.innerText || '').trim().split('\n')[0].slice(0, 60) };
 })()`
 
 /** The invite dialog: whether it offers Send without a note, and anything else it says. */
 export const INVITE_SCRIPT = String.raw`(() => {
   const clean = s => (s || '').replace(/\s+/g, ' ').trim();
   const shown = e => { const b = e.getBoundingClientRect(); return b.width > 0 && b.height > 0; };
-  const dialogs = [...document.querySelectorAll('[role="dialog"], [role="alertdialog"], dialog[open], [aria-modal="true"]')].filter(shown);
-  const d = dialogs[dialogs.length - 1];
+  // An open chat is a dialog too: only one that isn't a conversation can be the invite.
+  const isChat = e => !!e.closest('.msg-overlay-container, [class*="msg-overlay"], [class*="msg-convo"]') || !!e.querySelector('.msg-form__contenteditable, [contenteditable="true"][aria-label^="Write a message"]');
+  const dialogs = [...document.querySelectorAll('[role="dialog"], [role="alertdialog"], dialog[open], [aria-modal="true"]')].filter(shown).filter(e => !isChat(e));
+  const d = dialogs.find(e => [...e.querySelectorAll('button')].some(b => /^Send without a note$/i.test(clean(b.innerText)))) || dialogs[dialogs.length - 1];
   if (!d) return { none: true };
   const text = clean(d.innerText).slice(0, 400);
   const send = [...d.querySelectorAll('button')].find(b => /^Send without a note$/i.test(clean(b.innerText)));
@@ -357,7 +418,7 @@ async function openBox(ctx: RunContext, shownFirst: string): Promise<boolean> {
 async function companySlug(ctx: RunContext, company: Company): Promise<string | null> {
   const saved = company.linkedinUrl ? slugOf(company.linkedinUrl) : null
   if (saved) return saved
-  await ctx.chrome.openPage(`https://www.linkedin.com/search/results/companies/?${new URLSearchParams({ keywords: company.name }).toString()}`)
+  await ctx.chrome.openPage(companySearchUrl(company.name))
   await waitFor(ctx, `document.querySelector('main a[href*="/company/"]')`, 8000)
   const found = await ctx.chrome.evaluate<{ slug?: string | null }>(COMPANY_SEARCH(company.name))
   if (!found.slug) return null
@@ -462,8 +523,20 @@ export async function closeSentBox(ctx: RunContext): Promise<void> {
   if (after.close) await clickPoint(ctx, after.close).catch(() => undefined)
 }
 
-/** What a referral session sends: the message about one job, to the people picked. */
-export type MessagePlan = { jobId: number; personIds: number[]; resume: boolean }
+/** What a referral session sends: to each person, the message about one job. A person is on the list once. */
+export type MessagePlan = { asks: Ask[]; resume: boolean }
+
+/** How many requests may still go, shared by every session of a run; `spent` is the line that ends it. */
+export type RequestBudget = { left: number; spent: string }
+
+/** People pages in a row that say they hold people and gave none to read, over every session of a run. */
+export type EmptySearches = { inRow: number }
+
+/** This many in a row is LinkedIn's page having changed, not nobody working there. */
+const EMPTY_LIMIT = 6
+/** A page with fewer members than this may rightly show none the user can see. */
+const EMPTY_MIN_MEMBERS = 10
+export const PEOPLE_UNREADABLE = "LinkedIn's lists of people can't be read"
 
 /**
  * LinkedIn's network tools for the referral track. A connect session at one
@@ -471,7 +544,7 @@ export type MessagePlan = { jobId: number; personIds: number[]; resume: boolean 
  * list_new_connections; a company's refresh gets company_connections; a
  * referral session gets send_referral_message for one job.
  */
-export function linkedinNetworkTools(ctx: RunContext, which: { connect?: Company; check?: boolean; message?: MessagePlan; people?: Company }): AnyTool[] {
+export function linkedinNetworkTools(ctx: RunContext, which: { connect?: Company; budget?: RequestBudget; empties?: EmptySearches; perCompany?: number; check?: boolean; message?: MessagePlan; people?: Company }): AnyTool[] {
   const tools: AnyTool[] = []
   const { store } = ctx
 
@@ -541,12 +614,14 @@ export function linkedinNetworkTools(ctx: RunContext, which: { connect?: Company
 
   if (which.connect) {
     const company = which.connect
+    const { budget, empties, perCompany } = which
+    let sentHere = 0
     tools.push(
       portalTool(
         ctx,
         'linkedin',
         'find_people',
-        'List people at a company on LinkedIn whose profiles match the keywords, such as a field or a title: name, degree, headline, and whether a connection request can go. People the user already knows are left out. Give the company\'s LinkedIn page (read_job gives it) or, without one, its name.',
+        'List people at a company on LinkedIn, those who fit the keywords first, such as a field or a title: name, degree, headline, and whether a connection request can go. People the user already knows are left out. Once is usually enough. Give the company\'s LinkedIn page (read_job gives it) or, without one, its name.',
         {
           company: z.string().min(1).max(200).describe('The company\'s name'),
           company_page: z.string().max(300).optional().describe('Its LinkedIn page link, linkedin.com/company/<slug>/...'),
@@ -554,31 +629,50 @@ export function linkedinNetworkTools(ctx: RunContext, which: { connect?: Company
           more: z.number().int().min(0).max(4).optional().describe('How many times to load more results, 0 by default'),
         },
         async ({ company: name, company_page, keywords, more }) => {
+          const halted = ctx.halted()
+          if (halted) return refuse(`${halted}. Stop searching and finish.`)
           let slug = company_page ? slugOf(company_page) : company.linkedinUrl ? slugOf(company.linkedinUrl) : null
           if (!slug) {
-            await ctx.chrome.openPage(`https://www.linkedin.com/search/results/companies/?${new URLSearchParams({ keywords: name }).toString()}`)
+            await ctx.chrome.openPage(companySearchUrl(name))
             await waitFor(ctx, `document.querySelector('main a[href*="/company/"]')`, 8000)
             const found = await ctx.chrome.evaluate<{ slug?: string | null; none?: boolean; seen?: string[] }>(COMPANY_SEARCH(name))
             if (!found.slug) return refuse(`No LinkedIn company page matched "${name}". Pass its page as company_page, or finish.`)
             slug = found.slug
           }
           if (!company.linkedinUrl) store.companies.setLinks(company.id, { linkedinUrl: `https://www.linkedin.com/company/${slug}/` })
-          await ctx.chrome.openPage(`https://www.linkedin.com/company/${slug}/people/?${new URLSearchParams({ keywords }).toString()}`)
-          await waitFor(ctx, `document.querySelector('main li a[href*="/in/"]') || /Page not found|0 associated members|No results/i.test(document.body.innerText)`, 10_000)
+          const read = (): Promise<Members> => ctx.chrome.evaluate<Members>(PEOPLE_SCRIPT)
+          await ctx.chrome.openPage(`https://www.linkedin.com/company/${slug}/people/`)
+          await membersShown(ctx)
+          // The older layout is searched by its address; the newer one lists the same people whatever the words.
+          if (!(await read()).isNewer) {
+            await ctx.chrome.openPage(`https://www.linkedin.com/company/${slug}/people/?${new URLSearchParams({ keywords }).toString()}`)
+            await membersShown(ctx)
+          }
           for (let i = 0; i < (more ?? 0); i++) {
             const button = await ctx.chrome.evaluate<{ x?: number; y?: number; none?: boolean }>(SHOW_MORE)
             if (button.none) break
             await clickPoint(ctx, button)
             await sleep(1800)
           }
-          const result = await ctx.chrome.evaluate<{ people: Person[]; hasMore: boolean; total: string; notFound: boolean; signedOut: boolean }>(PEOPLE_SCRIPT)
+          const result = await read()
           markSite(ctx, 'linkedin', result.signedOut ? 'signed-out' : 'signed-in')
           if (result.signedOut) return refuse('LinkedIn is signed out in the app\'s Chrome. Call hand_to_user with what "sign-in", then try again.')
           if (result.notFound) return refuse(`LinkedIn has no company page at /company/${slug}/.`)
-          const fresh = result.people.filter(person => !store.people.isKnown(profileUrl(person.vanity)))
+          if (empties) {
+            const isUnread = !result.people.length && !result.hidden && Number(result.total.replace(/,/g, '')) >= EMPTY_MIN_MEMBERS
+            empties.inRow = isUnread ? empties.inRow + 1 : result.people.length ? 0 : empties.inRow
+            if (empties.inRow >= EMPTY_LIMIT) {
+              ctx.halt(PEOPLE_UNREADABLE)
+              return refuse(`${PEOPLE_UNREADABLE}: their pages say people work there and show none. Stop searching and finish.`)
+            }
+          }
+          const unknown = result.people.filter(person => !store.people.isKnown(profileUrl(person.vanity)))
+          const fresh = byFit(unknown, keywords).slice(0, 40)
           return say(
             [
-              `${name} on LinkedIn (/company/${slug}/), people matching "${keywords}": ${result.people.length} shown, ${fresh.length} the user doesn't know yet.`,
+              result.isNewer
+                ? `${name} on LinkedIn (/company/${slug}/): ${result.people.length} people shown, ${unknown.length} the user doesn't know yet, those whose headline fits "${keywords}" first. LinkedIn shows the same people whatever the words: searching again only changes the order.`
+                : `${name} on LinkedIn (/company/${slug}/), people matching "${keywords}": ${result.people.length} shown, ${unknown.length} the user doesn't know yet.`,
               ...fresh.map(person =>
                 [`${person.vanity}`, person.name, person.degree || 'degree unknown', person.headline, person.action === 'connect' || person.action === 'follow' ? 'can connect' : person.action === 'pending' ? 'request already pending' : person.degree === '1st' ? 'already connected' : person.action]
                   .filter(Boolean)
@@ -614,8 +708,16 @@ export function linkedinNetworkTools(ctx: RunContext, which: { connect?: Company
             return say(`${name} is already someone the user knows${joined ? `, now recorded at ${company.name} too` : ''}.`)
           }
 
+          if (perCompany !== undefined && sentHere >= perCompany) return refuse(`${perCompany} requests went to ${company.name}, which is all for one run. Finish now.`)
+          if (budget && budget.left <= 0) {
+            ctx.halt(budget.spent)
+            return refuse(`${budget.spent}. Stop sending requests and finish.`)
+          }
+          if (ctx.stopped()) return refuse('The run was stopped. Finish now without doing anything more.')
           await ctx.chrome.openPage(`https://www.linkedin.com/preload/custom-invite/?${new URLSearchParams({ vanityName: vanity }).toString()}`)
-          await waitFor(ctx, `[...document.querySelectorAll('[role="dialog"], dialog[open], [aria-modal="true"]')].some(d => d.getBoundingClientRect().width > 0)`, 6000)
+          await waitFor(ctx, `!(${INVITE_SCRIPT}).none`, 6000)
+          // A chat left open by an earlier message sits over the dialog's buttons and takes the click.
+          await closeLeftoverBoxes(ctx)
           const invite = await ctx.chrome.evaluate<Invite>(INVITE_SCRIPT)
 
           if (invite.limit) {
@@ -623,6 +725,9 @@ export function linkedinNetworkTools(ctx: RunContext, which: { connect?: Company
             return refuse(`${LIMIT_REACHED}. Stop sending requests and finish.`)
           }
           if (!invite.none && invite.send) {
+            // Another session may have sent the last one while this page opened.
+            if (budget && budget.left <= 0) return refuse(`${budget.spent}. Stop sending requests and finish.`)
+            if (budget) budget.left--
             await clickPoint(ctx, invite.send)
             await sleep(1500)
             const after = await ctx.chrome.evaluate<Invite>(INVITE_SCRIPT)
@@ -632,11 +737,14 @@ export function linkedinNetworkTools(ctx: RunContext, which: { connect?: Company
               return refuse(`${LIMIT_REACHED}. Stop sending requests and finish.`)
             }
             if (!after.none) {
+              if (budget) budget.left++
               // Still open, or a different question (such as their email): either way, not sent.
               if (!after.send && after.dismiss) await clickPoint(ctx, after.dismiss)
               return refuse(`The request to ${name} did not go. LinkedIn says: "${(after.text ?? '').slice(0, 160)}". Skipped.`)
             }
             store.people.addRequested(person, ctx.runId)
+            sentHere++
+            if (budget && budget.left <= 0) ctx.halt(budget.spent)
             ctx.count('sent')
             ctx.changed('people')
             ctx.log('good', `Request sent to ${name} at ${company.name}`)
@@ -739,8 +847,9 @@ export function linkedinNetworkTools(ctx: RunContext, which: { connect?: Company
     const plan = which.message
     /** The message for one person, filled from the user's approved wording. */
     const messageFor = (personId: number): { message: string; job: NonNullable<ReturnType<typeof store.jobs.get>>; name: string } | string => {
-      const job = store.jobs.get(plan.jobId)
-      if (!job) return 'That job is no longer in the tracker. Finish now.'
+      const ask = plan.asks.find(one => one.personId === personId)
+      const job = ask ? store.jobs.get(ask.jobId) : null
+      if (!job) return 'That job is no longer in the tracker. Skipped.'
       const person = store.people.get(personId)
       if (!person) return `There is no person ${personId}.`
       const referral = store.settings.referral()
@@ -761,7 +870,7 @@ export function linkedinNetworkTools(ctx: RunContext, which: { connect?: Company
         'Send the user\'s approved referral message to one person, by their id from the list. The app fills the slots, types the message word for word, attaches the resume when the user asked for it, and sends. You write nothing.',
         { person_id: z.number().int().positive() },
         async ({ person_id }) => {
-          if (!plan.personIds.includes(person_id)) return refuse(`Person ${person_id} is not on this run's list.`)
+          if (!plan.asks.some(one => one.personId === person_id)) return refuse(`Person ${person_id} is not on this run's list.`)
           const person = store.people.get(person_id)
           if (!person) return refuse(`There is no person ${person_id}.`)
           if (person.state !== 'connected') return refuse(`${person.name} has not accepted the request yet: only connections get the message.`)
@@ -773,8 +882,14 @@ export function linkedinNetworkTools(ctx: RunContext, which: { connect?: Company
           const resume = plan.resume ? namedResume(ctx) : null
           if (plan.resume && !resume) return refuse('The message attaches the resume, and there is none in Settings. Finish now.')
 
+          if (ctx.stopped()) return refuse('The run was stopped. Finish now without doing anything more.')
           const problem = await sendLinkedInMessage(ctx, person, message, resume)
-          if (problem) return refuse(problem)
+          if (problem) {
+            // The daily routine moves on to others next time, and gives up on someone after a few tries.
+            // One that may have gone is never sent again: asking twice is worse than not at all.
+            if (ctx.away && !/signed out/i.test(problem)) store.routine.missed(person.id, problem, /may have gone/i.test(problem))
+            return refuse(problem)
+          }
 
           store.recordOutreach({ jobId: job.id, personId: person.id, message, resume: !!resume }, ctx.runId)
           store.jobs.appendNote(job.id, `Referral message sent to ${person.name} (${person.headline}).`)

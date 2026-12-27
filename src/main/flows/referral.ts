@@ -1,12 +1,13 @@
 import { z } from 'zod'
 
+import type { Ask } from '../../shared/routine'
 import { AT_ONCE } from '../../shared/types'
 import type { Company } from '../../shared/types'
 import { browserTools, REFUSE } from '../browser/tools'
 import type { Store } from '../db/store'
 import { linkedinTools } from '../portals/linkedin'
 import { linkedinNetworkTools } from '../portals/linkedin-network'
-import type { MessagePlan } from '../portals/linkedin-network'
+import type { EmptySearches, MessagePlan, RequestBudget } from '../portals/linkedin-network'
 import { onePlan } from '../runs/engine'
 import type { FlowSpec, RunPlan } from '../runs/engine'
 import { portalIdOf } from '../portals'
@@ -30,7 +31,7 @@ const knownAt = (store: Store, companyId: number): number => {
  * they accept. Each run reaches people the user doesn't know yet, so another
  * click at the same company means more people there.
  */
-export function connectSpec(store: Store, company: Company, perCompany: number): FlowSpec<Answer> {
+export function connectSpec(store: Store, company: Company, perCompany: number, empties: EmptySearches, budget?: RequestBudget): FlowSpec<Answer> {
   const prefs = store.settings.preferences()
   const profile = store.settings.profile()
   const job = store.connectJob(company.id)
@@ -62,7 +63,7 @@ export function connectSpec(store: Store, company: Company, perCompany: number):
       .filter(line => line !== '' || true)
       .join('\n'),
     prompt: 'Send the connection requests.',
-    tools: ctx => [...linkedinTools(ctx, {}), ...linkedinNetworkTools(ctx, { connect: company }), ...handOver(browserTools(ctx, REFUSE.connect))],
+    tools: ctx => [...linkedinTools(ctx, {}), ...linkedinNetworkTools(ctx, { connect: company, perCompany, budget, empties }), ...handOver(browserTools(ctx, REFUSE.connect))],
     output: Output,
     finish: answer => {
       const sent = knownAt(store, company.id) - before
@@ -73,9 +74,10 @@ export function connectSpec(store: Store, company: Company, perCompany: number):
 }
 
 /** Connection requests: one session per company, 5 at a time, each in its own tab. */
-export function connectPlan(store: Store, companies: Company[], perCompany: number, left: { tooSenior: number; undisclosed: number } = { tooSenior: 0, undisclosed: 0 }): RunPlan {
+export function connectPlan(store: Store, companies: Company[], perCompany: number, left: { tooSenior: number; undisclosed: number } = { tooSenior: 0, undisclosed: 0 }, budget?: RequestBudget): RunPlan {
   const before = companies.reduce((sum, company) => sum + knownAt(store, company.id), 0)
-  const sessions = companies.map(company => connectSpec(store, company, perCompany))
+  const empties: EmptySearches = { inRow: 0 }
+  const sessions = companies.map(company => connectSpec(store, company, perCompany, empties, budget))
   const skipped = [
     left.undisclosed ? `. ${plural(left.undisclosed, 'company', 'companies')} skipped: who is hiring isn't named` : '',
     left.tooSenior ? `. ${plural(left.tooSenior, 'company', 'companies')} skipped: every job there asks too many years` : '',
@@ -118,35 +120,39 @@ export function checkSpec(store: Store): FlowSpec<Answer> {
 
 /**
  * The user's approved referral message, word for word, to the people picked,
- * about one job. The app fills the slots and types it; Claude only goes down
- * the list. Each message that goes is an Outreach row.
+ * each about the job they are picked for. The app fills the slots and types
+ * it; Claude only goes down the list. Each message that goes is an Outreach row.
  */
 export function referralSpec(store: Store, plan: MessagePlan): FlowSpec<Answer> {
-  const job = store.jobs.get(plan.jobId)
-  if (!job) throw new Error('That job is no longer in the tracker.')
-  const people = plan.personIds.map(id => store.people.get(id)).filter(person => person !== null)
-  const sent = (): number => plan.personIds.filter(id => store.outreach.find(job.id, id)).length
+  const asks = plan.asks.flatMap(ask => {
+    const job = store.jobs.get(ask.jobId)
+    const person = store.people.get(ask.personId)
+    return job && person ? [{ ...ask, job, person }] : []
+  })
+  if (asks.length === 0) throw new Error('Those jobs or people are no longer in the tracker.')
+  const jobs = [...new Map(asks.map(ask => [ask.job.id, ask.job])).values()]
+  const only = jobs.length === 1 ? jobs[0]! : null
+  const sent = (): number => plan.asks.filter(ask => store.outreach.find(ask.jobId, ask.personId)).length
   const before = sent()
   return {
     flow: 'referral',
     title: 'Referral messages',
-    laneTitle: job.company,
-    subtitle: `${plural(people.length, 'person', 'people')}, about ${job.role}`,
+    laneTitle: only ? only.company : `${plural(asks.length, 'message')}`,
+    subtitle: only ? `${plural(asks.length, 'person', 'people')}, about ${only.role}` : `About ${plural(jobs.length, 'job')}`,
     portal: 'linkedin',
-    jobId: job.id,
+    jobId: only?.id ?? null,
     system: [
-      `This run sends the user's approved referral message${plan.resume ? ', with their resume,' : ''} about one job to people who accepted their connection requests.`,
-      'Call linkedin_send_referral_message for each person below, one at a time. You write nothing: the app fills the slots and types the approved wording itself.',
+      `This run sends the user's approved referral message${plan.resume ? ', with their resume,' : ''} to people who accepted their connection requests, each about a job at their company.`,
+      'Call linkedin_send_referral_message for each person below, one at a time, in this order. You write nothing: the app knows which job each is asked about, fills the slots and types the approved wording itself.',
       'If a send is refused, go on to the next person. If LinkedIn signs out, hand_to_user, then carry on.',
       '',
-      `${job.company}, about "${job.role}":`,
-      ...people.map(person => `- person ${person.id}: ${person.name}, ${person.headline}`),
+      ...asks.map(ask => `- person ${ask.personId}: ${ask.person.name}, ${ask.person.headline}. About "${ask.job.role}" at ${ask.job.company}`),
     ].join('\n'),
     prompt: 'Send the referral messages.',
     tools: ctx => [...linkedinNetworkTools(ctx, { message: plan }), ...handOver(browserTools(ctx, REFUSE.referral))],
     output: Output,
-    finish: answer => `${sent() - before} of ${plural(people.length, 'message')} sent. ${answer.summary}`,
-    maxTurns: 20 + people.length * 8,
+    finish: answer => `${sent() - before} of ${plural(asks.length, 'message')} sent. ${answer.summary}`,
+    maxTurns: 20 + asks.length * 8,
   }
 }
 
@@ -154,27 +160,28 @@ export function referralSpec(store: Store, plan: MessagePlan): FlowSpec<Answer> 
 const MESSAGE_BATCH = 10
 
 /**
- * Referral messages about one job: one session per batch of people, one
- * batch after another, so messages never go from several tabs at once.
+ * Referral messages: one session per batch of people, one batch after
+ * another, so messages never go from several tabs at once.
  */
 export function referralPlan(store: Store, plan: MessagePlan): RunPlan {
-  const batches: number[][] = []
-  for (let i = 0; i < plan.personIds.length; i += MESSAGE_BATCH) batches.push(plan.personIds.slice(i, i + MESSAGE_BATCH))
-  const sessions = batches.map(personIds => referralSpec(store, { ...plan, personIds }))
+  const batches: Ask[][] = []
+  for (let i = 0; i < plan.asks.length; i += MESSAGE_BATCH) batches.push(plan.asks.slice(i, i + MESSAGE_BATCH))
+  const sessions = batches.map((asks, i) => ({ ...referralSpec(store, { ...plan, asks }), ...(batches.length > 1 ? { laneTitle: `Batch ${i + 1}` } : {}) }))
   if (sessions.length === 1) return onePlan(sessions[0]!)
-  const job = store.jobs.row(plan.jobId)
-  const sent = (): number => plan.personIds.filter(id => store.outreach.find(plan.jobId, id)).length
+  const jobIds = [...new Set(plan.asks.map(ask => ask.jobId))]
+  const job = jobIds.length === 1 ? store.jobs.row(jobIds[0]!) : null
+  const sent = (): number => plan.asks.filter(ask => store.outreach.find(ask.jobId, ask.personId)).length
   const before = sent()
   return {
     flow: 'referral',
     title: 'Referral messages',
-    subtitle: `${plural(plan.personIds.length, 'person', 'people')}${job ? `, about ${job.role}` : ''}, ${MESSAGE_BATCH} a session`,
+    subtitle: `${plural(plan.asks.length, 'person', 'people')}${job ? `, about ${job.role}` : `, about ${plural(jobIds.length, 'job')}`}, ${MESSAGE_BATCH} a session`,
     portal: 'linkedin',
-    jobId: plan.jobId,
+    jobId: job?.id ?? null,
     sessions,
     atOnce: 1,
     unit: 'Batches done',
-    finish: (_outcomes, halted) => `${sent() - before} of ${plural(plan.personIds.length, 'message')} sent.${halted ? ` ${halted}: the rest did not start.` : ''}`,
+    finish: (_outcomes, halted) => `${sent() - before} of ${plural(plan.asks.length, 'message')} sent.${halted ? ` ${halted}: the rest did not start.` : ''}`,
   }
 }
 
