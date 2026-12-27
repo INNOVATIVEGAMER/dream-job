@@ -1,7 +1,7 @@
 import { copyFileSync, existsSync, mkdirSync, renameSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { app, BrowserWindow, screen } from 'electron'
+import { app, BrowserWindow, powerMonitor, powerSaveBlocker, safeStorage, screen } from 'electron'
 
 import type { AppStatus, ChatState, ClaudeStatus, DataTopic, RunState } from '../shared/types'
 import { ChromeController } from './browser/chrome'
@@ -11,7 +11,10 @@ import { checkClaude } from './claude'
 import { Store } from './db/store'
 import { Flows } from './flows'
 import { registerIpc } from './ipc'
+import { writePdf } from './pdf'
+import { Routine } from './routine'
 import { RunEngine } from './runs/engine'
+import { Vault } from './vault'
 
 // One data folder for the app from the repository and the packaged app alike,
 // whatever name each runs under. Dream Job was first called Job App: its folder moves
@@ -20,6 +23,14 @@ const dataFolder = join(app.getPath('appData'), 'dream-job')
 const oldDataFolder = join(app.getPath('appData'), 'job-app')
 if (!existsSync(dataFolder) && existsSync(oldDataFolder)) renameSync(oldDataFolder, dataFolder)
 app.setPath('userData', dataFolder)
+
+// One copy at a time, from the repository or packaged: two would share the
+// tracker and Chrome, and each would start the daily routine.
+if (!app.requestSingleInstanceLock()) {
+  app.quit()
+  process.exit(0)
+}
+app.on('second-instance', () => showWindow())
 
 /** Everything the app keeps lives in its own folder on this Mac, outside any repository. */
 const dataDir = app.getPath('userData')
@@ -49,7 +60,7 @@ const store = Store.open(dbPath)
 store.runs.closeAbandoned()
 
 function status(): AppStatus {
-  return { claude, browser: chrome.current(), run: engine.current() }
+  return { claude, browser: chrome.current(), run: engine.current(), routine: routine.current() }
 }
 
 function pushStatus(): void {
@@ -82,7 +93,11 @@ const chrome = new ChromeController(chromeProfileDir, state => {
 })
 
 async function openChrome(mode: 'signin' | 'controlled', url?: string): Promise<void> {
-  if (chrome.current().mode === mode) return chrome.bringToFront()
+  if (chrome.current().mode === mode) {
+    // Chrome may be running with its last tab closed: it gets one to work in.
+    if (mode === 'controlled') await chrome.ensureTab()
+    return chrome.bringToFront()
+  }
   if (chrome.current().mode !== 'closed') {
     throw new Error(
       mode === 'controlled'
@@ -94,8 +109,17 @@ async function openChrome(mode: 'signin' | 'controlled', url?: string): Promise<
   if (mode === 'controlled') await chrome.ready()
 }
 
+/** Passwords of accounts the app makes are locked with a key macOS keeps in the user's keychain. */
+const vault = new Vault(store.accounts, {
+  isReady: () => safeStorage.isEncryptionAvailable(),
+  lock: text => safeStorage.encryptString(text).toString('base64'),
+  open: locked => safeStorage.decryptString(Buffer.from(locked, 'base64')),
+})
+
 const engine = new RunEngine({
   store,
+  vault,
+  writePdf: (name, title, text) => writePdf(join(dataDir, 'attach'), name, title, text),
   chrome,
   resumePath,
   cwd: dataDir,
@@ -104,12 +128,33 @@ const engine = new RunEngine({
   },
   onState: (_state: RunState | null) => pushStatus(),
   onData: topics => pushData(topics),
-  onAttention: () => {
-    win?.show()
-    win?.focus()
-  },
+  onAttention: () => showWindow(),
 })
 const flows = new Flows(engine, store, resumePath)
+
+let awakeId: number | null = null
+const routine = new Routine({
+  store,
+  engine,
+  flows,
+  ensureChrome: () => openChrome('controlled'),
+  chromeMode: () => chrome.current().mode,
+  checkClaude: async () => {
+    await runClaudeCheck()
+    return claude
+  },
+  keepAwake: on => {
+    if (awakeId !== null) powerSaveBlocker.stop(awakeId)
+    awakeId = on ? powerSaveBlocker.start('prevent-app-suspension') : null
+  },
+  onState: () => pushStatus(),
+  onData: topics => pushData(topics),
+})
+
+/** With the routine on, the installed app opens when the user logs in, so it is there at the time. */
+function openAtLogin(): void {
+  if (app.isPackaged) app.setLoginItemSettings({ openAtLogin: store.settings.routine().enabled })
+}
 
 const chat = new ChatService({
   store,
@@ -123,10 +168,7 @@ const chat = new ChatService({
   },
   onState: (state: ChatState) => win?.webContents.send('push:chat', state),
   onData: topics => pushData(topics),
-  onAttention: () => {
-    win?.show()
-    win?.focus()
-  },
+  onAttention: () => showWindow(),
   navigate: path => win?.webContents.send('push:navigate', path),
 })
 
@@ -158,7 +200,17 @@ const CSP = [
   "frame-src 'none'",
 ].join('; ')
 
-function createWindow(): void {
+/** Brings the window to the front, opening it again when it was closed. */
+function showWindow(): void {
+  if (!app.isReady()) return
+  if (!win) return createWindow()
+  if (win.isMinimized()) win.restore()
+  win.show()
+  win.focus()
+}
+
+/** `isHidden`: opened at log-in for the routine, with nothing to look at yet. */
+function createWindow(isHidden = false): void {
   const area = screen.getPrimaryDisplay().workArea
   win = new BrowserWindow({
     x: area.x,
@@ -176,7 +228,7 @@ function createWindow(): void {
       nodeIntegration: false,
     },
   })
-  win.once('ready-to-show', () => win?.show())
+  if (!isHidden) win.once('ready-to-show', () => win?.show())
   win.on('closed', () => {
     win = null
   })
@@ -201,6 +253,9 @@ registerIpc({
   engine,
   chat,
   flows,
+  routine,
+  vault,
+  routineChanged: openAtLogin,
   window: () => win,
   status,
   checkClaude: runClaudeCheck,
@@ -211,19 +266,32 @@ registerIpc({
   dataDir,
 })
 
+/** How often the app looks whether the routine's time has come. */
+const TICK_MS = 30_000
+
 void app.whenReady().then(() => {
-  createWindow()
+  const isAtLogin = app.isPackaged && app.getLoginItemSettings().wasOpenedAtLogin
+  createWindow(isAtLogin && store.settings.routine().enabled)
+  openAtLogin()
+  // Asks the keychain once while the user is likely there: later it answers without asking.
+  if (store.settings.routine().enabled && safeStorage.isEncryptionAvailable()) safeStorage.encryptString('ready')
+  const tick = (): void => void routine.tick().catch((error: unknown) => console.error('The daily routine did not start:', error))
+  setInterval(tick, TICK_MS)
+  // Woken past the time: a moment for the network to come back, then it starts.
+  powerMonitor.on('resume', () => setTimeout(tick, 15_000))
   // Once Claude Code checks out, the email check runs if the user asked for it at start-up.
   void runClaudeCheck().then(() => (claude.state === 'ok' ? flows.emailOnOpen() : undefined))
-  app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow()
-  })
+  app.on('activate', () => showWindow())
 })
 
 app.on('before-quit', () => {
   void chat.close()
+  void routine.stop()
   void engine.stop()
   void chrome.close()
 })
 app.on('will-quit', () => store.close())
-app.on('window-all-closed', () => app.quit())
+// With the routine on, the app stays open with its window closed, so it is there at the time. Cmd+Q still quits it.
+app.on('window-all-closed', () => {
+  if (!store.settings.routine().enabled && !routine.isRunning()) app.quit()
+})

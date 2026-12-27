@@ -1,3 +1,4 @@
+import type { LeftJob, RoutineDetail, RoutineSettings, SiteAccount } from './routine'
 import type { FundedList, FundedMessageRow, FundedQuery, FundedRun, FundedSettings, FundingHuntOptions, MessageEdit } from './funded'
 import type {
   Activity,
@@ -150,6 +151,8 @@ export type JobAppApi = {
     setField: (key: string, field: string, value: string | null) => Promise<void>
     /** The jobs a run added: what a hunt found. */
     jobs: (runId: number) => Promise<JobRow[]>
+    /** The jobs a run applied to. */
+    applied: (runId: number) => Promise<JobRow[]>
     /** The jobs a run ruled out, with the line and reason for each, whatever their status now. */
     discarded: (runId: number) => Promise<JobRow[]>
     /** The startups a funding hunt shortlisted and ruled out. */
@@ -159,8 +162,12 @@ export type JobAppApi = {
   }
   flows: {
     hunt: (options: HuntOptions) => Promise<number>
-    /** One session per job, 5 at a time. */
-    apply: (jobIds: number[]) => Promise<number>
+    /**
+     * One session per job, 5 at a time. Each application is filled in and sent
+     * without stopping, and what only you can do is left for you. `withUser`:
+     * you are there, so it stops for those steps instead.
+     */
+    apply: (jobIds: number[], withUser?: boolean) => Promise<number>
     /** Reads found and applied jobs' postings: closed found ones are marked dead, and each keeps the company's link. No ids: all of them. */
     checkPostings: (jobIds: number[]) => Promise<number>
     /** New blank requests at each company: one session per company. */
@@ -180,6 +187,25 @@ export type JobAppApi = {
     sendApproved: () => Promise<number>
     /** Writes one email again, with a note from you on what to change. */
     rewrite: (messageId: number, note: string) => Promise<number>
+  }
+  routine: {
+    /** Starts the daily routine now, whatever its time. */
+    start: () => Promise<number>
+    stop: () => Promise<void>
+    /** A routine, what it applied to and what it left; null for the last one, which lists every job still left. */
+    get: (id: number | null) => Promise<RoutineDetail | null>
+    /** The found jobs left for you: by one run, or every one. */
+    left: (runId: number | null) => Promise<LeftJob[]>
+    /** Shows the tab where a job's filled form was left open. */
+    showTab: (jobId: number) => Promise<void>
+    /** You finished an application the routine left: the job is applied. */
+    applied: (jobId: number) => Promise<void>
+    /** The accounts the app made on careers sites. */
+    accounts: () => Promise<SiteAccount[]>
+    /** The password of one of them. */
+    password: (accountId: number) => Promise<string>
+    /** Forgets an account. The account itself stays on the site. */
+    forget: (accountId: number) => Promise<void>
   }
   email: {
     detail: (runId: number) => Promise<EmailRunDetail | null>
@@ -214,6 +240,7 @@ export type JobAppApi = {
     setPortals: (value: PortalSettings) => Promise<void>
     setEmail: (value: EmailSettings) => Promise<void>
     setFunded: (value: FundedSettings) => Promise<void>
+    setRoutine: (value: RoutineSettings) => Promise<void>
     /** The model runs and new chats use: a value from Claude Code's list, or `default`. */
     setModel: (model: string) => Promise<void>
     finishSetup: () => Promise<void>
@@ -272,6 +299,7 @@ export const CHANNELS = [
   'runs:leave',
   'runs:setField',
   'runs:jobs',
+  'runs:applied',
   'runs:discarded',
   'runs:funded',
   'runs:sent',
@@ -287,6 +315,15 @@ export const CHANNELS = [
   'flows:outreach',
   'flows:sendApproved',
   'flows:rewrite',
+  'routine:start',
+  'routine:stop',
+  'routine:get',
+  'routine:left',
+  'routine:showTab',
+  'routine:applied',
+  'routine:accounts',
+  'routine:password',
+  'routine:forget',
   'email:detail',
   'email:undo',
   'chat:state',
@@ -306,6 +343,7 @@ export const CHANNELS = [
   'settings:setPortals',
   'settings:setEmail',
   'settings:setFunded',
+  'settings:setRoutine',
   'settings:setModel',
   'settings:finishSetup',
   'settings:answers',

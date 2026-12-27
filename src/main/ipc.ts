@@ -20,7 +20,9 @@ import { ModelSchema } from './db/settings'
 import type { Store } from './db/store'
 import type { Flows } from './flows'
 import { importResume } from './flows/resume'
+import type { Routine } from './routine'
 import type { RunEngine } from './runs/engine'
+import type { Vault } from './vault'
 import { CardAnswerSchema, CompanyEdit, CompanyQuery, ConnectOptions, FundedQuery, FundingHuntOptions, HuntOptions, id, JobEdit, MessageEdit, NewJob, ReferralOptions, RunQuery, short } from './schemas'
 
 export type IpcDeps = {
@@ -29,6 +31,10 @@ export type IpcDeps = {
   engine: RunEngine
   chat: ChatService
   flows: Flows
+  routine: Routine
+  vault: Vault
+  /** The routine's settings changed: whether the app opens at log-in follows them. */
+  routineChanged: () => void
   window: () => BrowserWindow | null
   status: () => AppStatus
   checkClaude: () => Promise<void>
@@ -179,19 +185,22 @@ export function registerIpc(deps: IpcDeps): void {
       return summary ? { summary, events: store.runs.events(summary.id), state: store.runState(summary.id) } : null
     },
     'runs:answer': (cardId, answer) => deps.engine.answer(short().parse(cardId), CardAnswerSchema.parse(answer)),
-    'runs:stop': () => deps.engine.stop(),
+    // Stopping a step of the daily routine stops the routine: the next one would start at once otherwise.
+    'runs:stop': () => (deps.routine.isRunning() ? deps.routine.stop() : deps.engine.stop()),
     'runs:showTab': key => deps.engine.showTab(short().parse(key)),
     'runs:leave': key => deps.engine.leave(short().parse(key)),
     'runs:setField': async (key, field, value) => {
       await deps.engine.setField(short().parse(key), short().parse(field), z.string().max(20_000).nullable().parse(value), 'you')
     },
     'runs:jobs': runId => store.jobs.byRun(id.parse(runId)),
+    'runs:applied': runId => store.jobs.appliedByRun(id.parse(runId)),
     'runs:discarded': runId => store.jobs.discardedByRun(id.parse(runId)),
     'runs:funded': runId => store.funded.byRun(id.parse(runId)),
     'runs:sent': runId => store.funded.sentByRun(id.parse(runId)),
 
     'flows:hunt': options => deps.flows.hunt(HuntOptions.parse(options)),
-    'flows:apply': jobIds => deps.flows.apply(z.array(id).min(1, 'Pick at least one job.').parse(jobIds)),
+    // With the user there it stops for them; otherwise it goes on its own.
+    'flows:apply': (jobIds, withUser) => deps.flows.apply(z.array(id).min(1, 'Pick at least one job.').parse(jobIds), z.boolean().optional().parse(withUser) ? {} : undefined),
     'flows:checkPostings': jobIds => deps.flows.checkPostings(z.array(id).parse(jobIds ?? [])),
     'flows:connect': options => deps.flows.connect(ConnectOptions.parse(options)),
     'flows:refreshPeople': companyIds => deps.flows.refreshPeople(z.array(id).min(1, 'Pick at least one company.').parse(companyIds)),
@@ -202,6 +211,25 @@ export function registerIpc(deps: IpcDeps): void {
     'flows:outreach': companyIds => deps.flows.outreach(z.array(id).min(1, 'Pick at least one startup.').parse(companyIds)),
     'flows:sendApproved': () => deps.flows.sendApproved(),
     'flows:rewrite': (messageId, note) => deps.flows.rewrite(id.parse(messageId), short(1000).parse(note ?? '')),
+
+    'routine:start': () => deps.routine.start(),
+    'routine:stop': () => deps.routine.stop(),
+    'routine:get': routineId => deps.routine.detail(routineId === null || routineId === undefined ? null : id.parse(routineId)),
+    'routine:left': runId => {
+      const kept = deps.engine.keptJobs()
+      return store.routine.left(runId === null || runId === undefined ? null : id.parse(runId)).map(one => ({ ...one, hasTab: kept.has(one.job.id) }))
+    },
+    'routine:showTab': jobId => deps.engine.showKept(id.parse(jobId)),
+    'routine:applied': jobId => {
+      store.jobs.setStatus(id.parse(jobId), 'applied', { text: 'You finished the application left for you' })
+      deps.sendData(['jobs', 'routine'])
+    },
+    'routine:accounts': () => store.accounts.list(),
+    'routine:password': accountId => deps.vault.reveal(id.parse(accountId)),
+    'routine:forget': accountId => {
+      store.accounts.remove(id.parse(accountId))
+      deps.sendData(['sites'])
+    },
 
     'email:detail': runId => store.emailDetail(id.parse(runId)),
     'email:undo': activityId => {
@@ -240,6 +268,11 @@ export function registerIpc(deps: IpcDeps): void {
     'settings:setFunded': value => {
       store.settings.setFunded(value)
       deps.sendData(['settings'])
+    },
+    'settings:setRoutine': value => {
+      store.settings.setRoutine(value)
+      deps.routineChanged()
+      deps.sendData(['settings', 'routine'])
     },
     'settings:setModel': async value => {
       store.settings.setModel(value)
