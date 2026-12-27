@@ -37,6 +37,14 @@ export const GUARD_SCRIPT = `(() => {
   }
 })();`
 
+/** Finds what draws a field as a dropdown: a styled one wraps a tiny input in a box that shows its choice. */
+const SHELL_OF = `const shellOf = el => {
+    // The box drawn as the dropdown holds the input, and often shares its class names: looked for from the input's parent up.
+    const up = el.tagName === 'INPUT' ? el.parentElement : el;
+    const around = up && (up.closest('[class*="control"], [class*="Control"]') || up.closest('[class*="select__"], [class*="selection"], [class*="Select"]'));
+    return around && around.getBoundingClientRect().height <= 120 ? around : el;
+  };`
+
 export type ReadScope = 'auto' | 'page'
 
 /**
@@ -53,6 +61,7 @@ export const readScript = (scope: ReadScope, maxChars: number, maxElements: numb
     return box.width > 0 && box.height > 0 && style.visibility !== 'hidden' && style.display !== 'none';
   };
   const clean = text => (text || '').replace(/\\s+/g, ' ').trim();
+  ${SHELL_OF}
   const pick = () => {
     if (${JSON.stringify(scope)} === 'page') return { root: document.body, name: 'whole page' };
     const dialogs = [...document.querySelectorAll('[role="dialog"], [role="alertdialog"], dialog[open], [aria-modal="true"]')].filter(isShown);
@@ -77,26 +86,36 @@ export const readScript = (scope: ReadScope, maxChars: number, maxElements: numb
     const label = (el.id && document.querySelector('label[for="' + CSS.escape(el.id) + '"]')) || el.closest('label');
     return !!label && isShown(label);
   };
-  const found = [...root.querySelectorAll(
-    'a[href], button, input, select, textarea, [role="button"], [role="link"], [role="combobox"], [role="checkbox"], [role="radio"], [contenteditable="true"]'
-  )].filter(el => isShown(el) || (el.tagName === 'INPUT' && (el.type === 'file' || ((el.type === 'radio' || el.type === 'checkbox') && labelShown(el)))))
+  // An open dropdown often draws its list at the end of the page, outside the part being read.
+  const lists = [...document.querySelectorAll('[role="listbox"], [role="menu"]')].filter(list => !root.contains(list) && isShown(list));
+  const found = [root, ...lists].flatMap(part => [...part.querySelectorAll(
+    'a[href], button, input, select, textarea, [role="button"], [role="link"], [role="combobox"], [role="checkbox"], [role="radio"], [role="switch"], [role="option"], [role="menuitem"], [contenteditable="true"]'
+  )]).filter(el => isShown(el) || (el.tagName === 'INPUT' && (el.type === 'file' || ((el.type === 'radio' || el.type === 'checkbox') && labelShown(el)))))
     .slice(0, ${maxElements});
   const elements = found.map((el, i) => {
     const ref = i + 1;
     el.setAttribute('data-jobapp-ref', String(ref));
     const tag = el.tagName.toLowerCase();
-    const type = el.getAttribute('type') || el.getAttribute('role') || '';
+    // A styled dropdown is often a text input underneath: said to be what it is, since typing alone picks nothing.
+    const isDropdown = tag !== 'select' && (el.getAttribute('role') === 'combobox' || el.getAttribute('aria-autocomplete') === 'list' || el.getAttribute('aria-haspopup') === 'listbox');
+    const type = isDropdown ? 'dropdown' : el.getAttribute('type') || el.getAttribute('role') || '';
     let line = '[' + ref + '] ' + tag + (type ? '(' + type + ')' : '') + ' "' + labelOf(el) + '"';
     if (el.required || el.getAttribute('aria-required') === 'true') line += ' required';
+    if (isDropdown && !el.value) {
+      const shell = shellOf(el);
+      const shows = shell === el && tag === 'input' ? '' : clean(shell.innerText);
+      line += ' (now: ' + (shows.slice(0, 80) || 'nothing picked') + ')';
+    }
     if (tag === 'a') line += ' -> ' + el.href.slice(0, 200);
     if (tag === 'select') {
       const options = [...el.options].map(o => clean(o.text)).filter(Boolean);
       line += ' options: ' + options.slice(0, 12).join(' | ') + (options.length > 12 ? ' | ... ' + (options.length - 12) + ' more' : '') + ' (now: ' + clean(el.options[el.selectedIndex]?.text) + ')';
     }
     else if (tag === 'textarea' || (tag === 'input' && !['checkbox', 'radio', 'submit', 'button', 'file', 'hidden'].includes(el.type))) {
-      if (el.value) line += ' value: "' + clean(el.value).slice(0, 80) + '"';
+      if (el.value) line += el.type === 'password' || el.hasAttribute('data-jobapp-secret') ? ' value: (hidden)' : ' value: "' + clean(el.value).slice(0, 80) + '"';
     }
     if (el.type === 'checkbox' || el.type === 'radio') line += el.checked ? ' [checked]' : ' [not checked]';
+    else if (['checkbox', 'radio', 'switch'].includes(el.getAttribute('role'))) line += el.getAttribute('aria-checked') === 'true' ? ' [checked]' : ' [not checked]';
     if (el.disabled) line += ' [disabled]';
     return line;
   });
@@ -127,16 +146,22 @@ export const clickScript = (ref: number, refuse: string): string => `(() => {
   if (isSubmitButton || isSubmitInput || new RegExp(${JSON.stringify(refuse)}, 'i').test(words)) {
     return { refused: 'Element ${ref} ("' + words.slice(0, 40) + '") would send something. That is not allowed with click here.' };
   }
-  el.scrollIntoView({ block: 'center', inline: 'center' });
-  const box = el.getBoundingClientRect();
-  return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+  // Sites hide a radio or checkbox and draw its label instead: the label is what takes the click.
+  let target = el;
+  const own = el.getBoundingClientRect();
+  if (el.tagName === 'INPUT' && ['radio', 'checkbox'].includes(el.type) && (own.width < 6 || own.height < 6 || getComputedStyle(el).opacity === '0')) {
+    target = (el.id && document.querySelector('label[for="' + CSS.escape(el.id) + '"]')) || el.closest('label') || el;
+  }
+  target.scrollIntoView({ behavior: 'instant', block: 'center', inline: 'center' });
+  const box = target.getBoundingClientRect();
+  return { x: box.left + (target === el ? box.width / 2 : Math.min(box.width / 2, 12)), y: box.top + box.height / 2 };
 })()`
 
 /** Finds element `ref` and answers its centre, for a click the app itself decided on. */
 export const pointScript = (ref: number): string => `(() => {
   const el = document.querySelector('[data-jobapp-ref="${ref}"]');
   if (!el) return { error: 'No element ${ref} on this page now. Read the page again.' };
-  el.scrollIntoView({ block: 'center', inline: 'center' });
+  el.scrollIntoView({ behavior: 'instant', block: 'center', inline: 'center' });
   const box = el.getBoundingClientRect();
   return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
 })()`
@@ -166,25 +191,94 @@ export const fieldScript = (ref: number): string => `(() => {
   if ((kind === 'radio' || kind === 'checkbox') && (box.width < 6 || box.height < 6 || getComputedStyle(el).opacity === '0')) {
     target = (el.id && document.querySelector('label[for="' + CSS.escape(el.id) + '"]')) || el.closest('label') || el;
   }
-  target.scrollIntoView({ block: 'center', inline: 'center' });
+  target.scrollIntoView({ behavior: 'instant', block: 'center', inline: 'center' });
   const at = target.getBoundingClientRect();
   return { kind, checked, x: at.left + Math.min(at.width / 2, 12), y: at.top + at.height / 2 };
 })()`
 
-/** The suggestion a type-ahead field shows that best matches `text`, as a point to click. */
-export const suggestionScript = (text: string): string => `(() => {
-  const isShown = el => { const b = el.getBoundingClientRect(); return b.width > 0 && b.height > 0; };
-  const options = [...document.querySelectorAll('[role="listbox"] [role="option"], [role="listbox"] li')].filter(isShown);
-  if (!options.length) return { none: true };
-  const wanted = ${JSON.stringify(text)}.trim().toLowerCase();
-  const pick = options.find(o => o.innerText.trim().toLowerCase() === wanted)
-    || options.find(o => o.innerText.trim().toLowerCase().startsWith(wanted))
-    || options.find(o => o.innerText.trim().toLowerCase().includes(wanted))
-    || options[0];
-  pick.scrollIntoView({ block: 'nearest' });
-  const box = pick.getBoundingClientRect();
-  return { x: box.left + box.width / 2, y: box.top + box.height / 2, text: pick.innerText.trim().slice(0, 80) };
+/** A dropdown or a field that suggests, before it is opened: where to click it, and whether it takes typing. */
+export type Dropdown = { x?: number; y?: number; canType?: boolean; isNative?: boolean; error?: string }
+
+const SHELL = `${SHELL_OF}
+  const shell = shellOf(el);`
+
+export const dropdownScript = (ref: number): string => `(() => {
+  const el = document.querySelector('[data-jobapp-ref="${ref}"]');
+  if (!el) return { error: 'No element ${ref} on this page now. Read the page again.' };
+  if (el.tagName === 'SELECT') return { isNative: true };
+  ${SHELL}
+  const target = el.getBoundingClientRect().width < 30 ? shell : el;
+  target.scrollIntoView({ behavior: 'instant', block: 'center', inline: 'center' });
+  const box = target.getBoundingClientRect();
+  if (!box.width || !box.height) return { error: 'Element ${ref} has no position on screen.' };
+  const canType = el.isContentEditable || el.tagName === 'TEXTAREA'
+    || (el.tagName === 'INPUT' && !el.readOnly && !['submit', 'button', 'checkbox', 'radio', 'file', 'image', 'reset', 'hidden', 'password'].includes(el.type));
+  return { x: box.left + Math.min(box.width / 2, 60), y: box.top + box.height / 2, canType };
 })()`
+
+/**
+ * The choices an open dropdown shows for element `ref`, in order, each tagged
+ * so the app can click it: from the list the field names as its own, else a
+ * list open right beside it. Empty while none shows.
+ */
+export const optionsScript = (ref: number): string => String.raw`(() => {
+  document.querySelectorAll('[data-jobapp-option]').forEach(one => one.removeAttribute('data-jobapp-option'));
+  const el = document.querySelector('[data-jobapp-ref="${ref}"]');
+  if (!el) return [];
+  const isShown = one => { const b = one.getBoundingClientRect(); const s = getComputedStyle(one); return b.width > 0 && b.height > 0 && s.visibility !== 'hidden' && s.display !== 'none'; };
+  const words = one => (one.innerText || '').replace(/\s+/g, ' ').trim();
+  ${SHELL}
+  const holders = [el, shell, el.closest('[role="combobox"]')].filter(Boolean);
+  const own = holders.flatMap(one => ['aria-controls', 'aria-owns'].flatMap(name => (one.getAttribute(name) || '').split(/\s+/))).filter(Boolean).map(id => document.getElementById(id)).filter(one => one && isShown(one));
+  const LISTS = '[role="listbox"], [role="menu"], [class*="menu-list"], [class*="MenuList"], [class*="dropdown-results"], [class*="dropdown-menu"], [class*="suggestion"], [class*="autocomplete"] ul, .pac-container';
+  const field = shell.getBoundingClientRect();
+  const isBeside = list => {
+    const b = list.getBoundingClientRect();
+    const gap = Math.max(b.top - field.bottom, field.top - b.bottom);
+    return gap < 80 && b.left < field.right + 20 && b.right > field.left - 20;
+  };
+  // A list another field names as its own is that field's, however close it sits.
+  const isAnothers = list => { const named = [list, ...list.querySelectorAll('[id]')].map(one => one.id).filter(Boolean); return [...document.querySelectorAll('[aria-controls], [aria-owns]')].some(one => !holders.includes(one) && !shell.contains(one) && !list.contains(one) && ['aria-controls', 'aria-owns'].some(name => (one.getAttribute(name) || '').split(/\s+/).some(id => named.includes(id)))); };
+  const near = [...document.querySelectorAll(LISTS)].filter(list => isShown(list) && !list.contains(el) && isBeside(list) && !isAnothers(list));
+  for (const list of own.length ? [...own, ...near] : near) {
+    const marked = [...list.querySelectorAll('[role="option"], [role="menuitem"], [role="menuitemradio"]')];
+    const loose = marked.length ? marked : [...list.querySelectorAll('li, .pac-item, [class*="option"], [class*="result"], [class*="item"]')];
+    const options = loose.filter(one => isShown(one) && words(one) && one.getAttribute('aria-disabled') !== 'true' && !loose.some(other => other !== one && one.contains(other)))
+      .filter(one => !/^(no (options|results|matches)|loading|searching|type to)/i.test(words(one)));
+    if (options.length) return options.slice(0, 400).map((one, i) => { one.setAttribute('data-jobapp-option', String(i)); return words(one).slice(0, 200); });
+  }
+  return [];
+})()`
+
+/** Where to click choice `index` from the last reading of an open dropdown. */
+export const optionPointScript = (index: number): string => `(() => {
+  const one = document.querySelector('[data-jobapp-option="${index}"]');
+  if (!one) return { error: 'The list closed before the choice was clicked.' };
+  one.scrollIntoView({ behavior: 'instant', block: 'nearest' });
+  const box = one.getBoundingClientRect();
+  return { x: box.left + Math.min(box.width / 2, 80), y: box.top + box.height / 2 };
+})()`
+
+/** Presses choice `index` through the page itself, for a list that a mouse click passes through. */
+export const optionPressScript = (index: number): string => `(() => {
+  const one = document.querySelector('[data-jobapp-option="${index}"]');
+  if (!one) return false;
+  for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) {
+    one.dispatchEvent(new (type.startsWith('pointer') ? PointerEvent : MouseEvent)(type, { bubbles: true, cancelable: true, view: window, button: 0 }));
+  }
+  return true;
+})()`
+
+/** What dropdown `ref` shows as its choice now: the field's own text, or the words drawn beside its empty input. */
+export const dropdownShowsScript = (ref: number): string => String.raw`(() => {
+  const el = document.querySelector('[data-jobapp-ref="${ref}"]');
+  if (!el) return null;
+  ${SHELL}
+  return ((el.value || '') + ' ' + (shell.innerText || el.innerText || '')).replace(/\s+/g, ' ').trim().slice(0, 400);
+})()`
+
+/** Leaves the field with focus, so a list that is still open closes. Escape would close a dialog around it too. */
+export const BLUR_SCRIPT = `(() => { const el = document.activeElement; if (el && el !== document.body) el.blur(); })()`
 
 /** Focuses text field `ref` and selects what it holds, so typing replaces it. */
 export const focusScript = (ref: number): string => `(() => {
@@ -193,11 +287,13 @@ export const focusScript = (ref: number): string => `(() => {
   const isField = el.tagName === 'TEXTAREA' || el.isContentEditable ||
     (el.tagName === 'INPUT' && !['submit', 'button', 'checkbox', 'radio', 'file', 'image', 'reset', 'hidden'].includes(el.type));
   if (!isField) return { error: 'Element ${ref} is not a text field.' };
-  el.scrollIntoView({ block: 'center' });
+  if (el.type === 'password' || el.hasAttribute('data-jobapp-secret')) return { error: 'Element ${ref} is a password field. Never type into one yourself.' };
+  const isDropdown = el.getAttribute('role') === 'combobox' || el.getAttribute('aria-autocomplete') === 'list';
+  el.scrollIntoView({ behavior: 'instant', block: 'center' });
   el.focus();
   if (typeof el.select === 'function') el.select();
   else document.execCommand('selectAll');
-  return { ok: true };
+  return { ok: true, isDropdown };
 })()`
 
 /** Picks an option in select `ref` by its text or value, as a person choosing it would. */
@@ -263,6 +359,7 @@ const FORM_HELPERS = String.raw`
     return once(clean(el.getAttribute('aria-label') || textOf(el.getAttribute('aria-labelledby')) || (label && label.innerText) || el.getAttribute('placeholder') || el.getAttribute('title') || '').slice(0, 600)).slice(0, 300);
   };
   const optionOf = el => labelOf(el) || clean(el.value);
+  ${SHELL_OF}
 `
 
 /**
@@ -284,6 +381,8 @@ export const FORM_SCRIPT = String.raw`(() => {
   const NEVER = ['hidden', 'submit', 'button', 'reset', 'image', 'password', 'search'];
   const isField = el => {
     if (el.closest('[role="search"]')) return false;
+    // A styled dropdown keeps a hidden twin for the browser's own check: it is no question of its own.
+    if (el.getAttribute('aria-hidden') === 'true' && el.tabIndex < 0) return false;
     const role = el.getAttribute('role') || '';
     // A styled wrapper around a real control: the control itself is read.
     if (el.tagName !== 'INPUT' && ['radio', 'checkbox', 'switch', 'combobox'].includes(role) && el.querySelector('input, textarea, select')) return false;
@@ -351,8 +450,8 @@ export const FORM_SCRIPT = String.raw`(() => {
     if (kind === 'combobox' && el.tagName !== 'INPUT') { const text = clean(el.innerText); return EMPTY.test(text) ? '' : text.slice(0, 300); }
     if (kind === 'combobox' && !el.value) {
       // A styled dropdown shows its choice beside an empty input.
-      const shell = el.closest('[class*="control"], [class*="select"]');
-      const text = shell ? clean(shell.innerText) : '';
+      const shell = shellOf(el);
+      const text = shell === el ? '' : clean(shell.innerText);
       return text && text.length <= 120 && !EMPTY.test(text) && text !== clean(el.getAttribute('placeholder')) ? text : '';
     }
     if (el.isContentEditable) return (el.innerText || '').trim();
@@ -449,4 +548,73 @@ export const invalidScript = (ref: number): string => String.raw`(() => {
   if (!form || form.noValidate || form.checkValidity()) return [];
   return [...form.elements].filter(one => one.willValidate && !one.checkValidity()).slice(0, 12)
     .map(one => (labelOf(one) || clean(one.getAttribute('name')) || 'a field') + ': ' + (one.validationMessage || 'not valid'));
+})()`
+
+/** Readies password field `ref` for the app's own typing: focused, emptied, and marked so its words are never read back. */
+export const passwordFieldScript = (ref: number): string => `(() => {
+  const el = document.querySelector('[data-jobapp-ref="${ref}"]');
+  if (!el) return { error: 'No element ${ref} on this page now. Read the page again.' };
+  if (el.tagName !== 'INPUT' || (el.type !== 'password' && !el.hasAttribute('data-jobapp-secret'))) return { error: 'Element ${ref} is not a password field.' };
+  el.setAttribute('data-jobapp-secret', '1');
+  el.scrollIntoView({ behavior: 'instant', block: 'center' });
+  el.focus();
+  el.select();
+  return {};
+})()`
+
+/**
+ * Readies a code field for the app's own typing: field `ref`, or the box
+ * `index` places after it when the code goes in one-character boxes. Says how
+ * many boxes there are.
+ */
+export const codeFieldScript = (ref: number, index: number): string => `(() => {
+  const first = document.querySelector('[data-jobapp-ref="${ref}"]');
+  if (!first || first.tagName !== 'INPUT') return { error: 'Element ${ref} is not a field for a code. Read the page again.' };
+  const isBox = one => one.tagName === 'INPUT' && one.maxLength === 1 && !['checkbox', 'radio', 'hidden', 'submit', 'button'].includes(one.type);
+  const all = [...(first.form || document).querySelectorAll('input')];
+  const boxes = isBox(first) ? all.slice(all.indexOf(first)).filter(isBox) : [first];
+  const el = boxes[${index}];
+  if (!el) return { error: 'The code is longer than the page has boxes for.' };
+  el.scrollIntoView({ behavior: 'instant', block: 'center' });
+  el.focus();
+  el.select();
+  return { boxes: boxes.length };
+})()`
+
+/**
+ * The button `ref` of a sign-in, sign-up or code form, as a point to press.
+ * Refused on anything that could be the application itself: a form that takes
+ * a file or free text, has many fields, or asks for no password, email or code.
+ */
+export const accountFormScript = (ref: number): string => String.raw`(() => {
+  const el = document.querySelector('[data-jobapp-ref="${ref}"]');
+  if (!el) return { error: 'No element ${ref} on this page now. Read the page again.' };
+  const words = (el.innerText || el.value || el.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
+  if (!/\b(sign ?in|log ?in|sign ?up|register|create|continue|next|verify|verification|confirm|activate|submit|send|resend)\b/i.test(words)) return { error: 'Element ${ref} ("' + words.slice(0, 40) + '") does not sign in or up.' };
+  const isShown = one => { const b = one.getBoundingClientRect(); return b.width > 0 && b.height > 0 && getComputedStyle(one).visibility !== 'hidden'; };
+  const around = el.form || el.closest('form, [role="dialog"], [aria-modal="true"]') || document.querySelector('main, [role="main"]') || document.body;
+  const fields = [...around.querySelectorAll('input, select, textarea')].filter(one => one.type === 'file' || (isShown(one) && !['hidden', 'submit', 'button', 'checkbox', 'radio'].includes(one.type)));
+  const about = one => [one.type, one.name, one.id, one.autocomplete, one.placeholder, one.getAttribute('aria-label')].join(' ');
+  const isAccount = fields.some(one => one.type === 'password' || one.hasAttribute('data-jobapp-secret') || one.type === 'email' || /e-?mail|user.?name|one-time-code|otp|verif|\bcode\b/i.test(about(one)) || one.maxLength === 1);
+  if (fields.some(one => one.type === 'file' || one.tagName === 'TEXTAREA') || fields.length > 12 || !isAccount) return { error: 'That button is not on a form for an account. An application is sent with submit_form.' };
+  el.scrollIntoView({ behavior: 'instant', block: 'center', inline: 'center' });
+  const box = el.getBoundingClientRect();
+  return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+})()`
+
+/** Where Google's sign-in stands, and what to press next: the user's account, or the button that agrees. */
+export const googleStepScript = (email: string): string => String.raw`(() => {
+  const host = location.hostname;
+  const text = (document.body ? document.body.innerText : '').trim();
+  const isShown = one => { const b = one.getBoundingClientRect(); return b.width > 0 && b.height > 0 && getComputedStyle(one).visibility !== 'hidden'; };
+  const at = (kind, one) => { one.scrollIntoView({ behavior: 'instant', block: 'center' }); const b = one.getBoundingClientRect(); return { host, kind, text: text.slice(0, 4000), x: b.left + b.width / 2, y: b.top + b.height / 2 }; };
+  if (document.readyState !== 'complete' || !text) return { host, kind: 'loading', text: '' };
+  if ([...document.querySelectorAll('input[type="password"]')].some(isShown)) return { host, kind: 'password', text };
+  const wanted = ${JSON.stringify(email.toLowerCase())};
+  const account = [...document.querySelectorAll('[data-identifier], [data-email]')].filter(isShown).find(one => (one.getAttribute('data-identifier') || one.getAttribute('data-email') || '').toLowerCase() === wanted);
+  if (account) return at('account', account);
+  const agree = [...document.querySelectorAll('button, [role="button"]')].filter(isShown).find(one => /^(continue|allow|confirm|next)$/i.test((one.innerText || '').trim()));
+  // Only a page that shows the user's own address: never another account signed in to the same browser.
+  if (agree && text.toLowerCase().includes(wanted)) return at('consent', agree);
+  return { host, kind: 'other', text: text.slice(0, 300) };
 })()`

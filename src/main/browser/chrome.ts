@@ -304,6 +304,41 @@ export class ChromeController extends PageDriver {
     throw new Error('Chrome opened, but no tab was ready in time.')
   }
 
+  /** Whether a tab a session opened is still open. */
+  hasTab(targetId: string): boolean {
+    return this.sessionTabs.has(targetId)
+  }
+
+  /**
+   * The window a session's page opened, such as Google's sign-in: driven like
+   * a tab until it closes. Waits a few seconds for one to show; null when none does.
+   */
+  async popupOf(targetId: string, ms = 5000): Promise<Tab | null> {
+    const deadline = Date.now() + ms
+    while (Date.now() < deadline) {
+      const { targetInfos } = (await this.send('Target.getTargets', {}, undefined, true)) as { targetInfos?: (TargetInfo & { openerId?: string })[] }
+      const found = targetInfos?.find(one => one.type === 'page' && one.openerId === targetId && !this.sessionTabs.has(one.targetId))
+      if (found) {
+        this.sessionTabs.add(found.targetId)
+        const { sessionId } = (await this.send('Target.attachToTarget', { targetId: found.targetId, flatten: true })) as { sessionId: string }
+        await this.prepare(sessionId)
+        return new Tab(found.targetId, sessionId, (method, params, session, isQuiet) => this.send(method, params, session, isQuiet), async () => {
+          await this.send('Target.closeTarget', { targetId: found.targetId }, undefined, true).catch(() => undefined)
+          this.sessionTabs.delete(found.targetId)
+        })
+      }
+      await sleep(300)
+    }
+    return null
+  }
+
+  /** Opens a tab when Chrome runs with none to follow: the user may have closed the last one. */
+  async ensureTab(): Promise<void> {
+    if (this.state.mode !== 'controlled' || !this.cdp || this.pageSession) return
+    if (!this.attaching) await this.send('Target.createTarget', { url: START_URL })
+    await this.ready()
+  }
+
   /** Closes Chrome, politely over the pipe when controlled, and resolves once it has exited. */
   async close(): Promise<void> {
     const child = this.child
