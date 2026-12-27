@@ -80,6 +80,8 @@ export async function importResume(resumePath: string, cwd: string, model?: stri
       env: claudeEnv(),
       model,
       settingSources: [],
+      // Without this the user's claude.ai connectors, such as Gmail and Figma, join every session: some 120,000 tokens nothing here uses.
+      strictMcpConfig: true,
       tools: ['Read'],
       permissionMode: 'default',
       canUseTool,

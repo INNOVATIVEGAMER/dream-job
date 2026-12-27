@@ -135,6 +135,8 @@ export async function checkClaude(cwd: string): Promise<ClaudeStatus> {
       cwd,
       env: claudeEnv(),
       settingSources: [],
+      // Without this the user's claude.ai connectors, such as Gmail and Figma, join every session: some 120,000 tokens nothing here uses.
+      strictMcpConfig: true,
       tools: [],
       persistSession: false,
     },

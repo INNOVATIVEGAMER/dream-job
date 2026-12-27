@@ -500,12 +500,12 @@ function runTools(deps: ChatToolDeps): AnyTool[] {
     ),
     defineTool(
       'start_apply',
-      'Apply to found jobs: one session per job, 5 at a time, from the resume and saved answers. Each filled application then waits on the Run screen, where the user reviews its form and submits it. The user confirms on a card first.',
+      'Apply to found jobs: one session per job, 5 at a time, from the resume and saved answers. Each application is filled in and sent without a review; one with a step only the user can do is left for them. The user confirms on a card first.',
       { job_ids: z.array(id).min(1).max(50) },
       ({ job_ids }) =>
         guarded(async () => {
           const ids = [...new Set(job_ids)]
-          const yes = await confirm({ title: `Apply to ${ids.length === 1 ? 'this job' : `${ids.length} jobs`}?`, body: ids.map(jobLine).join('\n'), yes: 'Apply' })
+          const yes = await confirm({ title: `Apply to ${ids.length === 1 ? 'this job' : `${ids.length} jobs`}?`, body: `${ids.map(jobLine).join('\n')}\n\nEach goes out as soon as it is filled in.`, yes: 'Apply' })
           if (!yes) return refuse(DECLINED)
           return started(await flows.apply(ids), `applying to ${ids.length} ${ids.length === 1 ? 'job' : 'jobs'}`)
         }),
@@ -685,15 +685,14 @@ function formTools(deps: ChatToolDeps): AnyTool[] {
   const { store, engine } = deps
   const nameOf = (one: OpenForm): string => [one.title, one.subtitle].filter(Boolean).join(': ')
   const standing = (one: OpenForm): string =>
-    one.form.sent ? 'sent' : one.isHeld ? 'filled, and waiting for the user to review and submit it' : one.status === 'running' || one.status === 'waiting' ? 'Claude is still filling it' : 'not sent: its session ended'
+    one.form.sent ? 'sent' : one.status === 'running' || one.status === 'waiting' ? 'Claude is still filling it' : 'not sent: its session ended'
   /** The form a tool means: the job's, or the only one it could be. */
   const pick = (jobId: number | undefined, mustBeOpen: boolean): OpenForm | string => {
     const all = engine.forms()
     const open = all.filter(one => !one.form.sent && (one.status === 'running' || one.status === 'waiting'))
     const pool = mustBeOpen ? open : all
     if (jobId) return pool.find(one => one.jobId === jobId) ?? `Job ${jobId} has no ${mustBeOpen ? 'open ' : ''}application form in this run.`
-    const held = pool.filter(one => one.isHeld)
-    const only = held.length === 1 ? held[0] : pool.length === 1 ? pool[0] : null
+    const only = pool.length === 1 ? pool[0] : null
     if (only) return only
     if (pool.length === 0) return mustBeOpen ? 'No application form is open. One opens when an apply run fills it.' : 'No run has an application form now.'
     return `Several application forms are open. Give job_id: ${pool.map(one => `${one.jobId} (${nameOf(one)}, ${standing(one)})`).join('; ')}`
@@ -702,7 +701,7 @@ function formTools(deps: ChatToolDeps): AnyTool[] {
   return [
     defineTool(
       'get_application_form',
-      "The application form of the run going now, as the Run screen shows it, read off the page in Chrome: each field's key, question, kind, choices, the answer it goes out with, who set it, and whether the page holds it yet. With several applications open, give the job_id; without one it is the application waiting for the user's review.",
+      "The application form of the run going now, as the Run screen shows it, read off the page in Chrome: each field's key, question, kind, choices, the answer it goes out with, who set it, and whether the page holds it yet. With several applications open, give the job_id.",
       { job_id: id.optional() },
       ({ job_id }) =>
         guarded(async () => {
@@ -713,7 +712,7 @@ function formTools(deps: ChatToolDeps): AnyTool[] {
     ),
     defineTool(
       'set_form_answers',
-      "Set answers on an open application form, by the field keys get_application_form gives: for when the user asks you to redraft a written answer or change a fact. Each becomes the user's answer: the app types it into the page, or Claude in the run sets it, and nothing is sent until the page holds it. A choice takes one of its options word for word; a checkbox takes Yes or No. This never sends the application: the user submits it on the Run screen.",
+      "Set answers on an open application form, by the field keys get_application_form gives: for when the user asks you to redraft a written answer or change a fact. Each becomes the user's answer: the app types it into the page, or Claude in the run sets it, and nothing is sent until the page holds it. A choice takes one of its options word for word; a checkbox takes Yes or No. This never sends the application itself: the run does, once it is filled in.",
       {
         job_id: id.optional(),
         answers: z
@@ -734,7 +733,7 @@ function formTools(deps: ChatToolDeps): AnyTool[] {
               lines.push(`${answer.key}: not set, ${error instanceof Error ? error.message : String(error)}`)
             }
           }
-          return say([`${nameOf(one)}:`, ...lines, 'Nothing was sent. The user reviews the form and submits it on the Run screen.'].join('\n'))
+          return say([`${nameOf(one)}:`, ...lines, 'The run sends the application with these once it is filled in.'].join('\n'))
         }),
     ),
     defineTool(
@@ -751,7 +750,7 @@ function formTools(deps: ChatToolDeps): AnyTool[] {
             sent.map(one => ({
               sent: one.sent,
               route: one.route,
-              submittedBy: one.byUser ? 'the user, in Chrome' : 'the app, after the user approved',
+              submittedBy: one.byUser ? 'the user, in Chrome' : one.isReviewed ? 'the app, after the user approved' : 'the app, without a review',
               runId: one.runId,
               page: one.url,
               answers: one.fields.map(field => ({ question: field.label, answer: field.value, ...(field.isWritten ? { writtenAnswer: true } : {}), ...(field.wanted !== null ? { changedBy: field.by } : {}) })),
