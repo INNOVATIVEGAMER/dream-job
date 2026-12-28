@@ -45,6 +45,69 @@ const SHELL_OF = `const shellOf = el => {
     return around && around.getBoundingClientRect().height <= 120 ? around : el;
   };`
 
+/**
+ * Tells the radio buttons of one question apart. Sites label them in many
+ * ways, and LinkedIn labels each button, or a wrapper drawn around it, with
+ * the question, and writes Yes or No beside it: a source of words counts
+ * only when it gives every button its own. What all of them share is the
+ * question. Needs `clean`; holds no backslash, so any script can take it.
+ */
+const CHOICE_OF = `
+  // A wrapper drawn as a button around the real one: the real one is read.
+  const isWrapper = el => el.tagName !== 'INPUT' && ['radio', 'checkbox', 'switch'].includes(el.getAttribute('role')) && !!el.querySelector('input[type="radio"], input[type="checkbox"]');
+  const wrapperOf = el => { const up = el.parentElement && el.parentElement.closest('[role="radio"], [role="checkbox"], [role="switch"]'); return up && isWrapper(up) ? up : null; };
+  const wrapperLabel = el => { const up = wrapperOf(el); return up ? up.getAttribute('aria-label') || '' : ''; };
+  const groupOfChoice = el => el.closest('fieldset, [role="radiogroup"], [role="group"]');
+  const choicesOf = el => {
+    const name = el.getAttribute('name');
+    const around = name ? el.closest('form, dialog, [role="dialog"]') || document : groupOfChoice(el) || el.parentElement;
+    const all = [...around.querySelectorAll('input[type="radio"], [role="radio"]')].filter(one => !isWrapper(one) && (!name || one.getAttribute('name') === name));
+    return all.includes(el) ? all : [el];
+  };
+  const idsOf = el => (el.getAttribute('aria-labelledby') || '').split(' ').filter(Boolean);
+  const textAt = ids => ids.map(id => document.getElementById(id)).filter(Boolean).map(node => node.innerText).join(' ');
+  // What every button points at is the question; what only one points at is its choice.
+  const sharedIds = all => all.length < 2 ? [] : idsOf(all[0]).filter(id => all.every(one => idsOf(one).includes(id)));
+  const wordsBy = {
+    aria: el => el.getAttribute('aria-label'),
+    labelled: (el, all) => textAt(idsOf(el).filter(id => !sharedIds(all).includes(id))),
+    label: el => { const own = el.id && document.querySelector('label[for="' + CSS.escape(el.id) + '"]'); return own && own.innerText; },
+    wrap: el => { const own = el.closest('label'); return own && own.innerText; },
+    wrapper: wrapperLabel,
+    // What sits beside the button: the widest box that holds no other button of the question.
+    box: (el, all) => {
+      let box = el;
+      for (let i = 0; i < 5 && box.parentElement && !all.some(one => one !== el && box.parentElement.contains(one)); i++) {
+        if (all.length === 1 && (box.parentElement.innerText || '').length > 200) break;
+        box = box.parentElement;
+      }
+      return box.innerText;
+    },
+    value: el => el.value === 'on' ? '' : el.value,
+  };
+  const choiceOf = el => {
+    const all = choicesOf(el);
+    for (const words of Object.values(wordsBy)) {
+      const texts = all.map(one => clean(words(one, all)));
+      if (texts.every(Boolean) && new Set(texts).size === all.length) return texts[all.indexOf(el)].slice(0, 300);
+    }
+    return '';
+  };
+  const questionOf = el => {
+    const all = choicesOf(el);
+    const set = groupOfChoice(el);
+    const legend = set && set.querySelector('legend');
+    if (legend && clean(legend.innerText)) return clean(legend.innerText);
+    const shared = clean(textAt(sharedIds(all)));
+    if (shared) return shared;
+    if (all.length < 2) return '';
+    for (const words of [one => one.getAttribute('aria-label'), wrapperLabel]) {
+      const said = all.map(one => clean(words(one)));
+      if (said[0] && new Set(said).size === 1) return said[0];
+    }
+    return '';
+  };`
+
 export type ReadScope = 'auto' | 'page'
 
 /**
@@ -70,14 +133,22 @@ export const readScript = (scope: ReadScope, maxChars: number, maxElements: numb
     return main ? { root: main, name: 'main region' } : { root: document.body, name: 'whole page' };
   };
   const { root, name } = pick();
+  ${CHOICE_OF}
+  const isRadio = el => el.type === 'radio' || el.getAttribute('role') === 'radio';
   const labelOf = el => {
+    // A choice by its own words, then the question it answers.
+    const choice = isRadio(el) ? choiceOf(el) : '';
+    if (choice) {
+      const question = questionOf(el);
+      return choice.slice(0, 100) + (question && question !== choice ? ' (in: ' + question.slice(0, 120) + ')' : '');
+    }
     const byFor = el.id ? document.querySelector('label[for="' + CSS.escape(el.id) + '"]') : null;
     const byAria = el.getAttribute('aria-labelledby');
     const aria = byAria ? byAria.split(' ').map(id => document.getElementById(id)).filter(Boolean).map(n => n.innerText).join(' ') : '';
     const wrap = el.closest('label');
     const legend = (el.type === 'radio' || el.type === 'checkbox') ? el.closest('fieldset')?.querySelector('legend')?.innerText : '';
     return clean(el.getAttribute('aria-label') || aria || (byFor && byFor.innerText) || (wrap && wrap.innerText) ||
-      el.getAttribute('placeholder') || el.getAttribute('name') || el.innerText || el.value || el.getAttribute('title') || '').slice(0, 100)
+      wrapperLabel(el) || el.getAttribute('placeholder') || el.getAttribute('name') || el.innerText || el.value || el.getAttribute('title') || '').slice(0, 100)
       + (legend ? ' (in: ' + clean(legend).slice(0, 80) + ')' : '');
   };
   document.querySelectorAll('[data-jobapp-ref]').forEach(el => el.removeAttribute('data-jobapp-ref'));
@@ -90,7 +161,7 @@ export const readScript = (scope: ReadScope, maxChars: number, maxElements: numb
   const lists = [...document.querySelectorAll('[role="listbox"], [role="menu"]')].filter(list => !root.contains(list) && isShown(list));
   const found = [root, ...lists].flatMap(part => [...part.querySelectorAll(
     'a[href], button, input, select, textarea, [role="button"], [role="link"], [role="combobox"], [role="checkbox"], [role="radio"], [role="switch"], [role="option"], [role="menuitem"], [contenteditable="true"]'
-  )]).filter(el => isShown(el) || (el.tagName === 'INPUT' && (el.type === 'file' || ((el.type === 'radio' || el.type === 'checkbox') && labelShown(el)))))
+  )]).filter(el => !(isWrapper(el) && [...el.querySelectorAll('input')].some(one => isShown(one) || labelShown(one)))).filter(el => isShown(el) || (el.tagName === 'INPUT' && (el.type === 'file' || ((el.type === 'radio' || el.type === 'checkbox') && labelShown(el)))))
     .slice(0, ${maxElements});
   const elements = found.map((el, i) => {
     const ref = i + 1;
@@ -356,9 +427,10 @@ const FORM_HELPERS = String.raw`
   const labelOf = el => {
     const label = labelFor(el);
     // A label can run to a page of legal text: its start names the field.
-    return once(clean(el.getAttribute('aria-label') || textOf(el.getAttribute('aria-labelledby')) || (label && label.innerText) || el.getAttribute('placeholder') || el.getAttribute('title') || '').slice(0, 600)).slice(0, 300);
+    return once(clean(el.getAttribute('aria-label') || textOf(el.getAttribute('aria-labelledby')) || (label && label.innerText) || wrapperLabel(el) || el.getAttribute('placeholder') || el.getAttribute('title') || '').slice(0, 600)).slice(0, 300);
   };
-  const optionOf = el => labelOf(el) || clean(el.value);
+  ${CHOICE_OF}
+  const optionOf = el => once(choiceOf(el)) || labelOf(el) || clean(el.value);
   ${SHELL_OF}
 `
 
@@ -470,11 +542,13 @@ export const FORM_SCRIPT = String.raw`(() => {
       const id = name ? 'name:' + name : set || el.parentElement;
       let field = radios.get(id);
       if (!field) {
-        field = { els: [], label: groupLabel(el) || clean(name), kind, options: [], value: '', isRequired: !!set && set.getAttribute('aria-required') === 'true', isReadOnly: false };
+        field = { els: [], label: groupLabel(el) || once(questionOf(el)) || clean(name), kind, options: [], value: '', isRequired: !!set && set.getAttribute('aria-required') === 'true', isReadOnly: false };
         radios.set(id, field);
         fields.push(field);
       }
       const option = optionOf(el);
+      // A saved file to pick has no question of its own.
+      if (field.label === clean(name) && /[.](pdf|docx?|rtf)$/i.test(option)) field.label = 'Resume';
       field.els.push(el);
       field.options.push(option);
       if (isOn(el)) field.value = option;
