@@ -8,6 +8,7 @@ import type { Store } from './db/store'
 import type { Flows } from './flows'
 import { APPLY_MINUTES } from './flows/apply'
 import { isCheckable } from './flows/postings'
+import type { Internet } from './internet'
 import { PEOPLE_UNREADABLE } from './portals/linkedin-network'
 import type { RunEngine, RunHow } from './runs/engine'
 
@@ -34,6 +35,7 @@ export type RoutineDeps = {
   store: Store
   engine: RunEngine
   flows: Flows
+  internet: Internet
   ensureChrome: () => Promise<void>
   chromeMode: () => ChromeMode
   /** Looks at Claude Code afresh and answers what it found. */
@@ -70,14 +72,19 @@ export class Routine {
 
   /** Called every little while: starts the routine when its time has come and nothing else runs. */
   async tick(): Promise<void> {
-    const { store, engine } = this.deps
-    const settings = store.settings.routine()
-    const clock = store.settings.routineClock()
-    const at = this.now()
-    if (this.isRunning() || engine.isBusy() || !store.settings.isSetUp() || !isDue(settings, clock, at)) return
+    const { store, internet } = this.deps
+    // Once found away it is looked for until it is back: the screens say so meanwhile.
+    if (internet.isOff && !(await internet.isOn())) return
+    // Without internet nothing could be done: the routine keeps its turn, and the next look tries again.
+    if (!this.isDue() || !(await internet.isOn()) || !this.isDue()) return
     // Marked before it starts: whatever happens next, today's has had its turn.
-    store.settings.setRoutineClock({ ...clock, lastDay: localDay(at) })
+    store.settings.setRoutineClock({ ...store.settings.routineClock(), lastDay: localDay(this.now()) })
     await this.start()
+  }
+
+  private isDue(): boolean {
+    const { store, engine } = this.deps
+    return !this.isRunning() && !engine.isBusy() && store.settings.isSetUp() && isDue(store.settings.routine(), store.settings.routineClock(), this.now())
   }
 
   /** Starts a routine now and answers its id at once; it carries on in the background. */
@@ -153,17 +160,25 @@ export class Routine {
   }
 
   private async go(id: number): Promise<void> {
-    const { engine, keepAwake } = this.deps
+    const { engine, internet, keepAwake } = this.deps
     keepAwake(true)
     try {
-      const problem = await this.problem()
+      const isOnline = await internet.back(() => this.isStopping)
+      if (!isOnline && !this.isStopping) return this.end(id, 'failed', 'There was no internet.')
+      const problem = this.isStopping ? null : await this.problem()
       if (problem) return this.end(id, 'failed', problem)
       await engine.closeKept(KEPT_HOURS * HOUR)
+      let isLost = false
       for (const key of ROUTINE_STEPS) {
-        if (this.isStopping) break
+        // A step waits for the internet by itself. Once it gave up, the rest would do the same.
+        isLost = !(await internet.back(() => this.isStopping)) && !this.isStopping
+        if (isLost || this.isStopping) break
         await this.step(id, key)
       }
-      this.end(id, this.isStopping ? 'stopped' : this.state!.steps.every(step => step.status === 'failed') ? 'failed' : 'done')
+      const { steps } = this.state!
+      // A step with nothing to do says nothing about whether the routine worked.
+      const isFailed = steps.some(step => step.status === 'failed') && steps.every(step => step.status !== 'done' || step.runId === null)
+      this.end(id, this.isStopping ? 'stopped' : isFailed ? 'failed' : isLost ? 'stopped' : 'done', null, isLost ? 'The internet went away and did not come back.' : undefined)
     } catch (error) {
       this.end(id, 'failed', error instanceof Error ? error.message : String(error))
     } finally {
@@ -286,7 +301,7 @@ export class Routine {
       // A session that broke off left no note of its own: the job is listed for the user, and tried once more.
       const noted = new Set(store.routine.left().filter(one => one.runId === run.id).map(one => one.job.id))
       for (const lane of run.lanes) {
-        if (lane.status !== 'failed' || lane.jobId === null || noted.has(lane.jobId) || store.jobs.row(lane.jobId)?.status !== 'found') continue
+        if (lane.status !== 'failed' || !lane.started || lane.jobId === null || noted.has(lane.jobId) || store.jobs.row(lane.jobId)?.status !== 'found') continue
         store.routine.leave(lane.jobId, { reason: 'failed', need: lane.result ?? 'The session did not finish' }, run.id)
       }
       this.deps.onData(['jobs', 'routine'])
@@ -320,16 +335,17 @@ export class Routine {
     })
   }
 
-  /** How far back to hunt: the user's own window, or a week after days with no hunt. */
+  /** How far back to hunt: the user's own window, or a week after days with no hunt that worked. */
   private window(): HuntWindow {
     const { store } = this.deps
     const wanted = store.settings.preferences().window
-    const last = store.runs.last('hunt')
+    const last = store.runs.last('hunt', true)
     const isRecent = !!last && this.now().getTime() - Date.parse(last.started) < 36 * HOUR
     return wanted === 'day' && !isRecent ? 'week' : wanted
   }
 
-  private end(id: number, status: Extract<RunStatus, 'done' | 'failed' | 'stopped'>, problem?: string): void {
+  /** Ends it with what it came to, or with the `problem` that kept it from starting. `opening` says first why it ended early. */
+  private end(id: number, status: Extract<RunStatus, 'done' | 'failed' | 'stopped'>, problem: string | null = null, opening = status === 'stopped' ? 'Stopped by you.' : ''): void {
     if (!this.state) return
     const { store } = this.deps
     for (const step of this.state.steps) if (step.status === 'queued') this.patch(step.key, { status: 'stopped', result: 'Not started' })
@@ -344,7 +360,7 @@ export class Routine {
     const failed = this.state.steps.filter(step => step.status === 'failed').map(step => ROUTINE_STEP_NAMES[step.key])
     const result =
       problem ??
-      [status === 'stopped' ? 'Stopped by you.' : '', `${numbers}.`, left ? `${plural(left, 'job')} left for you.` : '', failed.length ? `Did not finish: ${failed.join(', ')}.` : ''].filter(Boolean).join(' ')
+      [opening, `${numbers}.`, left ? `${plural(left, 'job')} left for you.` : '', failed.length ? `Did not finish: ${failed.join(', ')}.` : ''].filter(Boolean).join(' ')
     store.runs.finish(id, status, result)
     this.state = { ...this.state, status, result, ended: now() }
     this.deps.onData(['jobs'])

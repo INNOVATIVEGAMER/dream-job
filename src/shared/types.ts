@@ -945,6 +945,8 @@ export type AppStatus = {
   run: RunState | null
   /** The daily routine going now, or the last one since the app opened. */
   routine: RoutineState | null
+  /** The last look found no internet. */
+  isOffline: boolean
 }
 
 /** What Claude found in a resume, for the user to review in onboarding. */

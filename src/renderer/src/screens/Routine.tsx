@@ -306,7 +306,8 @@ function HuntStep({ runId, live }: { runId: number; live: boolean }): JSX.Elemen
 
 /** One step: what its run did, and a way to the run itself with every session's steps. */
 function StepBody({ step, detail }: { step: RoutineStep; detail: RoutineDetail }): JSX.Element {
-  const running = useAppStatus()?.run
+  const status = useAppStatus()
+  const running = status?.run
   const past = useData(() => (step.runId ? api.runs.get(step.runId) : Promise.resolve(null)), [step.runId], ['runs'])
   const run = running && running.id === step.runId ? running : (past.data?.state ?? null)
   const isLive = step.status === 'running'
@@ -322,7 +323,7 @@ function StepBody({ step, detail }: { step: RoutineStep; detail: RoutineDetail }
       </Badge>
     )
   }
-  const progress = isLive && run?.progress ? `${run.progress.done} of ${run.progress.total} done · ${run.atOnce} at a time` : ''
+  const progress = isLive && status?.isOffline ? 'No internet. It goes on when the internet is back.' : isLive && run?.progress ? `${run.progress.done} of ${run.progress.total} done · ${run.atOnce} at a time` : ''
   return (
     <>
       <div className="nx:flex nx:items-start nx:justify-between nx:gap-2">
@@ -489,9 +490,9 @@ export function RoutineScreen({ id }: { id: number | null }): JSX.Element {
   )
 }
 
-/** "today, 09:00" or "tomorrow, 09:00", from the moment the routine starts next. */
-export function nextText(next: string): string {
+/** "today, 09:00" or "tomorrow, 09:00", from the moment the routine starts next. One that is due waits for the internet. */
+export function nextText(next: string, isOffline = false): string {
   const at = new Date(next)
-  if (at.getTime() <= Date.now() + 60_000) return 'in a moment'
+  if (at.getTime() <= Date.now() + 60_000) return isOffline ? 'when the internet is back' : 'in a moment'
   return when(next).startsWith('Today') ? `today, ${at.toTimeString().slice(0, 5)}` : `tomorrow, ${at.toTimeString().slice(0, 5)}`
 }

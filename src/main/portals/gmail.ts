@@ -155,6 +155,9 @@ export function gmailTools(ctx: RunContext, run: EmailRun, count: number): AnyTo
 
         const newest = rows.slice(0, count)
         const fresh: Listed[] = []
+        // Listed anew by a session that starts again: the numbers are this list's.
+        run.listed.clear()
+        run.skipped = 0
         for (const row of newest) {
           const key = Emails.keyOf(row.threadId, row.date)
           if (ctx.store.emails.isSeen(key)) {

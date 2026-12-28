@@ -1,7 +1,7 @@
 import { copyFileSync, existsSync, mkdirSync, renameSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { app, BrowserWindow, powerMonitor, powerSaveBlocker, safeStorage, screen } from 'electron'
+import { app, BrowserWindow, net, powerMonitor, powerSaveBlocker, safeStorage, screen } from 'electron'
 
 import type { AppStatus, ChatState, ClaudeStatus, DataTopic, RunState } from '../shared/types'
 import { ChromeController } from './browser/chrome'
@@ -10,6 +10,7 @@ import type { Bounds } from './browser/chrome'
 import { checkClaude } from './claude'
 import { Store } from './db/store'
 import { Flows } from './flows'
+import { Internet } from './internet'
 import { registerIpc } from './ipc'
 import { writePdf } from './pdf'
 import { Routine } from './routine'
@@ -60,7 +61,7 @@ const store = Store.open(dbPath)
 store.runs.closeAbandoned()
 
 function status(): AppStatus {
-  return { claude, browser: chrome.current(), run: engine.current(), routine: routine.current() }
+  return { claude, browser: chrome.current(), run: engine.current(), routine: routine.current(), isOffline: internet.isOff }
 }
 
 function pushStatus(): void {
@@ -116,8 +117,18 @@ const vault = new Vault(store.accounts, {
   open: locked => safeStorage.decryptString(Buffer.from(locked, 'base64')),
 })
 
+/** Looked for through the computer's own network settings, as Chrome does. */
+const internet = new Internet({
+  reach: (url, signal) => net.fetch(url, { method: 'HEAD', credentials: 'omit', cache: 'no-store', signal }),
+  onChange: () => {
+    stayAwake()
+    pushStatus()
+  },
+})
+
 const engine = new RunEngine({
   store,
+  internet,
   vault,
   writePdf: (name, title, text) => writePdf(join(dataDir, 'attach'), name, title, text),
   chrome,
@@ -132,11 +143,22 @@ const engine = new RunEngine({
 })
 const flows = new Flows(engine, store, resumePath)
 
+let isRoutineOn = false
 let awakeId: number | null = null
+
+/** Keeps the computer from sleeping while a routine works, but not while it only waits for the internet. */
+function stayAwake(): void {
+  const isNeeded = isRoutineOn && !internet.isOff
+  if (isNeeded === (awakeId !== null)) return
+  if (awakeId !== null) powerSaveBlocker.stop(awakeId)
+  awakeId = isNeeded ? powerSaveBlocker.start('prevent-app-suspension') : null
+}
+
 const routine = new Routine({
   store,
   engine,
   flows,
+  internet,
   ensureChrome: () => openChrome('controlled'),
   chromeMode: () => chrome.current().mode,
   checkClaude: async () => {
@@ -144,8 +166,8 @@ const routine = new Routine({
     return claude
   },
   keepAwake: on => {
-    if (awakeId !== null) powerSaveBlocker.stop(awakeId)
-    awakeId = on ? powerSaveBlocker.start('prevent-app-suspension') : null
+    isRoutineOn = on
+    stayAwake()
   },
   onState: () => pushStatus(),
   onData: topics => pushData(topics),

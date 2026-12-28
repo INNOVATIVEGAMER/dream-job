@@ -32,7 +32,8 @@ export function RoutineSection({ settings }: { settings: SettingsValue }): JSX.E
   const [routine, setRoutine] = useAutosaved(settings.routine, value => api.settings.setRoutine(value), { isValid })
   const set = (patch: Partial<RoutineSettings>): void => setRoutine(current => ({ ...current, ...patch }))
   const home = useData(() => api.home(), [], ['routine', 'settings'])
-  const isRunning = useAppStatus()?.routine?.status === 'running'
+  const status = useAppStatus()
+  const isRunning = status?.routine?.status === 'running'
   const next = home.data?.nextRoutine
 
   return (
@@ -40,7 +41,7 @@ export function RoutineSection({ settings }: { settings: SettingsValue }): JSX.E
       <div className="nx:flex nx:items-center nx:justify-between nx:gap-3 nx:min-h-9">
         <h1 className="nx:typography-heading-medium nx:m-0">Daily routine</h1>
         <div className="nx:flex nx:items-center nx:gap-3">
-          {next && !isRunning && <span className="nx:typography-body-small nx:text-muted-foreground">Next: {nextText(next)}</span>}
+          {next && !isRunning && <span className="nx:typography-body-small nx:text-muted-foreground">Next: {nextText(next, status?.isOffline)}</span>}
           {isRunning ? (
             <Button variant="outline" size="sm" onClick={() => go('/routine')}>
               Open

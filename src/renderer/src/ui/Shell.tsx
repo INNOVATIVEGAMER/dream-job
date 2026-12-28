@@ -74,15 +74,17 @@ function RunningNow({ status, section }: { status: AppStatus | null; section: st
   const run = live && (live.status === 'running' || live.status === 'waiting') ? live : null
   if (!run && !routine) return null
   const step = routine?.steps.find(one => one.status === 'running')
-  const line = !run
-    ? 'Starting the next step'
-    : run.lanes.length > 1
-      ? lanesLine(run)
-      : run.status === 'waiting'
-        ? 'Needs you'
-        : run.progress
-          ? `${run.progress.label}, ${run.progress.done} of ${run.progress.total}`
-          : 'Running'
+  const line = status?.isOffline
+    ? 'No internet'
+    : !run
+      ? 'Starting the next step'
+      : run.lanes.length > 1
+        ? lanesLine(run)
+        : run.status === 'waiting'
+          ? 'Needs you'
+          : run.progress
+            ? `${run.progress.label}, ${run.progress.done} of ${run.progress.total}`
+            : 'Running'
   return (
     <SidebarGroup>
       <SidebarGroupLabel>Running now</SidebarGroupLabel>

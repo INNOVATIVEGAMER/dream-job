@@ -95,6 +95,7 @@ export async function importResume(resumePath: string, cwd: string, model?: stri
     for await (const message of session) {
       if (message.type !== 'result') continue
       if (message.subtype !== 'success') throw new Error(`Claude could not read the resume (${message.subtype}).`)
+      if (message.is_error) throw new Error(`Claude could not read the resume. ${message.result.slice(0, 200)}`)
       const parsed = ImportOutput.safeParse(message.structured_output)
       if (!parsed.success) throw new Error('Claude answered in a shape the app does not accept. Try again.')
       const found = parsed.data

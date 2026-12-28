@@ -36,6 +36,7 @@ import type { ChromeController, PageDriver, Tab } from '../browser/chrome'
 import { LiveForm } from '../browser/form'
 import { claudeEnv, findClaude, modelOption } from '../claude'
 import type { Store } from '../db/store'
+import type { Internet } from '../internet'
 import type { Vault } from '../vault'
 
 export const TOOL_SERVER = 'jobapp'
@@ -48,6 +49,12 @@ const SAVED_LANE_FIELDS: (keyof RunLane)[] = ['status', 'started', 'ended', 'res
 const STAGGER_MS = 2000
 /** How often a form is read again while its session waits on the user, who may be typing in Chrome. */
 const FORM_WATCH_MS = 2000
+/** A session that lost the internet starts again this many times at most. */
+const REPEATS = 2
+/** What Claude Code says when nothing answers it. */
+const UNANSWERED = /reach the API server|connection error|ENOTFOUND|EAI_AGAIN|ENETDOWN|ENETUNREACH|EHOSTUNREACH|ECONNREFUSED|ECONNRESET|ETIMEDOUT/i
+const UNREACHED = 'Claude could not be reached. Check your internet connection.'
+const NO_INTERNET = 'No internet'
 
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never
 export type CardInput = DistributiveOmit<RunCard, 'id'>
@@ -165,6 +172,8 @@ export type FlowSpec<T> = {
    * there is nothing to say. `why` is what went wrong, null when the user stopped it.
    */
   broke?: (ctx: RunContext, why: string | null) => string | null
+  /** Whether a session that lost the internet may start again: not once it did what must never be done twice. By default it may. */
+  canRepeat?: () => boolean
   /** The session fills an application form: the app follows it on the page, shows it, and lets the user change its answers. */
   followsForm?: boolean
   maxTurns?: number
@@ -275,6 +284,7 @@ export type EngineDeps = {
   onAttention: () => void
   vault: Vault
   writePdf: (name: string, title: string, text: string) => Promise<string>
+  internet: Internet
 }
 
 /** One session while it runs: its state on screen, its Claude Code session, its tab. */
@@ -287,6 +297,11 @@ type Lane = {
   tab: Tab | null
   /** Usage of turns so far, until the session's result gives the totals. */
   turns: number
+  /** What earlier tries that lost the internet used, and how many there were. */
+  spent: RunUsage
+  repeats: number
+  /** It lost the internet and goes back in line. */
+  isAgain: boolean
   /** The user left this session: it ends at once, and the others carry on. */
   leaving: boolean
   /** How leaving it ended, once worked out: its flow's line, worked out only once. */
@@ -324,6 +339,8 @@ export class RunEngine {
   private how: RunHow = {}
   /** The daily routine that has the engine to itself, between its steps too. */
   private heldBy: number | null = null
+  /** Sessions waiting for the internet, all on the same wait. */
+  private comingBack: Promise<void> | null = null
   private ending: { promise: Promise<RunState>; resolve: (state: RunState) => void } | null = null
   /** Tabs with a filled form left open for the user, by job. */
   private readonly kept = new Map<number, { tab: Tab; at: number }>()
@@ -398,6 +415,9 @@ export class RunEngine {
       end: null,
       tab: null,
       turns: 0,
+      spent: { ...NO_USAGE },
+      repeats: 0,
+      isAgain: false,
       leaving: false,
       leftWith: null,
       form: null,
@@ -531,24 +551,52 @@ export class RunEngine {
 
     // A session that fills a form has its own tab even by itself: it can stay open for the user, and a sign-in window it opens is known as its own.
     const ownTabs = this.lanes.length > 1 || !!this.how.isAlone || plan.sessions.some(spec => spec.followsForm)
-    let next = 0
+    const queue = [...this.lanes]
+    const canGoOn = (): boolean => !this.isStopping && !this.haltReason && queue.length > 0
     const worker = async (slot: number): Promise<void> => {
       await sleep(slot * STAGGER_MS)
-      while (!this.isStopping && !this.haltReason && next < this.lanes.length) {
-        const lane = this.lanes[next++]!
+      while (canGoOn()) {
+        await this.online()
+        if (!canGoOn()) return
+        const lane = queue.shift()!
         // Left before its turn came.
         if (lane.state.status !== 'queued') continue
         await this.runLane(plan, lane, path, runId, ownTabs)
+        if (!lane.isAgain) continue
+        lane.isAgain = false
+        lane.spent = lane.state.usage
+        lane.turns = lane.spent.turns
+        this.setLane(lane, { status: 'queued', progress: null, form: null })
+        queue.push(lane)
       }
     }
     await Promise.all(Array.from({ length: this.state!.atOnce }, (_, slot) => worker(slot)))
 
     for (const lane of this.lanes) {
       if (lane.state.status === 'queued') {
-        this.setLane(lane, { status: 'stopped', result: this.haltReason ? `Not started: ${this.haltReason}.` : 'Not started: the run was stopped.' })
+        this.setLane(lane, { status: this.haltReason === NO_INTERNET ? 'failed' : 'stopped', result: this.haltReason ? `Not started: ${this.haltReason}.` : 'Not started: the run was stopped.' })
       }
     }
     this.finishRun(plan)
+  }
+
+  /** With nobody there, sessions wait for the internet instead of failing one after another. The user hears at once in a run of theirs. */
+  private online(): Promise<void> {
+    if (!this.how.isAlone) return Promise.resolve()
+    this.comingBack ??= this.comeBack().finally(() => (this.comingBack = null))
+    return this.comingBack
+  }
+
+  private async comeBack(): Promise<void> {
+    const { internet } = this.deps
+    if (await internet.isOn()) return
+    this.logRun('warn', 'No internet: waiting until it is back')
+    const isEnded = (): boolean => this.isStopping || !!this.haltReason
+    if (await internet.back(isEnded)) this.logRun('step', 'The internet is back')
+    else if (!isEnded()) {
+      this.haltReason = NO_INTERNET
+      this.logRun('warn', 'The internet did not come back: no more sessions start.')
+    }
   }
 
   private async runLane(plan: RunPlan, lane: Lane, path: string, runId: number, ownTab: boolean): Promise<void> {
@@ -626,9 +674,9 @@ export class RunEngine {
 
     try {
       for await (const message of session) await this.take(plan, message, lane, ctx)
-      if (isActive(lane.state.status)) this.endEarly(plan, lane, 'The session ended without an answer.')
+      if (isActive(lane.state.status) && !lane.isAgain) await this.breakOff(plan, lane, 'The session ended without an answer.')
     } catch (error) {
-      if (isActive(lane.state.status)) this.endEarly(plan, lane, `The session failed: ${error instanceof Error ? error.message : String(error)}`)
+      if (isActive(lane.state.status) && !lane.isAgain) await this.breakOff(plan, lane, `The session failed: ${error instanceof Error ? error.message : String(error)}`)
     } finally {
       if (limit) clearTimeout(limit)
       this.cancelCards(waiter => waiter === lane)
@@ -788,20 +836,23 @@ export class RunEngine {
     } else if (message.type === 'result') {
       // `input_tokens` counts only what was neither written to nor read from the cache: all input is the three together.
       const usage = {
-        turns: message.num_turns,
+        turns: lane.spent.turns + message.num_turns,
         inputTokens:
-          message.usage.input_tokens + (message.usage.cache_read_input_tokens ?? 0) + (message.usage.cache_creation_input_tokens ?? 0),
-        outputTokens: message.usage.output_tokens,
-        ms: message.duration_ms,
+          lane.spent.inputTokens + message.usage.input_tokens + (message.usage.cache_read_input_tokens ?? 0) + (message.usage.cache_creation_input_tokens ?? 0),
+        outputTokens: lane.spent.outputTokens + message.usage.output_tokens,
+        ms: lane.spent.ms + message.duration_ms,
       }
       this.setLane(lane, { usage })
       this.refresh(plan)
       this.deps.store.runs.setUsage(ctx.runId, this.state!.usage)
       if (message.subtype !== 'success' || lane.leaving || lane.timedOut) {
-        this.endEarly(plan, lane, `The session stopped: ${message.subtype}`)
+        await this.breakOff(plan, lane, `The session stopped: ${message.subtype}`)
+      } else if (message.is_error) {
+        // An error from Claude's side comes as a success with the error as its text.
+        await this.breakOff(plan, lane, `Claude stopped on an error: ${cut(message.result, 200)}`)
       } else {
         const parsed = lane.spec.output.safeParse(message.structured_output)
-        if (!parsed.success) this.endLane(plan, lane, 'failed', 'Claude answered in a shape the app does not accept.')
+        if (!parsed.success) this.endEarly(plan, lane, 'Claude answered in a shape the app does not accept.')
         else {
           try {
             this.endLane(plan, lane, 'done', await lane.spec.finish(parsed.data, ctx))
@@ -818,6 +869,19 @@ export class RunEngine {
     this.log(lane, status === 'done' ? 'good' : status === 'failed' ? 'error' : 'step', text)
     this.setLane(lane, { status, result: text, card: null, progress: null, ended: new Date().toISOString() })
     this.refresh(plan)
+  }
+
+  /** A session that broke off. With nobody there, one that lost the internet goes back in line, unless something it did would be done twice; any other ends. */
+  private async breakOff(plan: RunPlan, lane: Lane, failure: string): Promise<void> {
+    const isEnding = (): boolean => lane.leaving || lane.timedOut || this.isStopping
+    const isLost = !isEnding() && (UNANSWERED.test(failure) || !(await this.deps.internet.isOn()))
+    if (isLost && !isEnding() && this.how.isAlone && !lane.left && lane.repeats < REPEATS && (lane.spec.canRepeat?.() ?? true)) {
+      lane.repeats++
+      lane.isAgain = true
+      this.log(lane, 'warn', 'Claude could not be reached: this starts again when the internet is back')
+      return
+    }
+    this.endEarly(plan, lane, isLost ? UNREACHED : failure)
   }
 
   /** A session that ended before its answer: left by the user, stopped with the run, or failed. */

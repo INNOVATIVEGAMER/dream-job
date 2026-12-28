@@ -529,6 +529,9 @@ export type MessagePlan = { asks: Ask[]; resume: boolean }
 /** How many requests may still go, shared by every session of a run; `spent` is the line that ends it. */
 export type RequestBudget = { left: number; spent: string }
 
+/** Requests one company got in this run. */
+export type RequestTally = { sent: number }
+
 /** People pages in a row that say they hold people and gave none to read, over every session of a run. */
 export type EmptySearches = { inRow: number }
 
@@ -544,7 +547,7 @@ export const PEOPLE_UNREADABLE = "LinkedIn's lists of people can't be read"
  * list_new_connections; a company's refresh gets company_connections; a
  * referral session gets send_referral_message for one job.
  */
-export function linkedinNetworkTools(ctx: RunContext, which: { connect?: Company; budget?: RequestBudget; empties?: EmptySearches; perCompany?: number; check?: boolean; message?: MessagePlan; people?: Company }): AnyTool[] {
+export function linkedinNetworkTools(ctx: RunContext, which: { connect?: Company; budget?: RequestBudget; empties?: EmptySearches; perCompany?: number; tally?: RequestTally; check?: boolean; message?: MessagePlan; people?: Company }): AnyTool[] {
   const tools: AnyTool[] = []
   const { store } = ctx
 
@@ -614,8 +617,7 @@ export function linkedinNetworkTools(ctx: RunContext, which: { connect?: Company
 
   if (which.connect) {
     const company = which.connect
-    const { budget, empties, perCompany } = which
-    let sentHere = 0
+    const { budget, empties, perCompany, tally = { sent: 0 } } = which
     tools.push(
       portalTool(
         ctx,
@@ -708,7 +710,7 @@ export function linkedinNetworkTools(ctx: RunContext, which: { connect?: Company
             return say(`${name} is already someone the user knows${joined ? `, now recorded at ${company.name} too` : ''}.`)
           }
 
-          if (perCompany !== undefined && sentHere >= perCompany) return refuse(`${perCompany} requests went to ${company.name}, which is all for one run. Finish now.`)
+          if (perCompany !== undefined && tally.sent >= perCompany) return refuse(`${perCompany} requests went to ${company.name}, which is all for one run. Finish now.`)
           if (budget && budget.left <= 0) {
             ctx.halt(budget.spent)
             return refuse(`${budget.spent}. Stop sending requests and finish.`)
@@ -743,7 +745,7 @@ export function linkedinNetworkTools(ctx: RunContext, which: { connect?: Company
               return refuse(`The request to ${name} did not go. LinkedIn says: "${(after.text ?? '').slice(0, 160)}". Skipped.`)
             }
             store.people.addRequested(person, ctx.runId)
-            sentHere++
+            tally.sent++
             if (budget && budget.left <= 0) ctx.halt(budget.spent)
             ctx.count('sent')
             ctx.changed('people')

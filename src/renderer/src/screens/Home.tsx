@@ -221,7 +221,7 @@ export function Home(): JSX.Element {
         title="Recent runs"
         action={
           <span className="nx:flex nx:items-center nx:gap-2">
-            {summary.nextRoutine && status?.routine?.status !== 'running' && <span className="nx:typography-body-small nx:text-muted-foreground">Next routine: {nextText(summary.nextRoutine)}</span>}
+            {summary.nextRoutine && status?.routine?.status !== 'running' && <span className="nx:typography-body-small nx:text-muted-foreground">Next routine: {nextText(summary.nextRoutine, status?.isOffline)}</span>}
             <Button variant="ghost" size="sm" onClick={() => go('/runs')}>
               Run history
             </Button>

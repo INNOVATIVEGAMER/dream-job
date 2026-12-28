@@ -181,7 +181,7 @@ function documentTool(ctx: RunContext, helpers: Helpers, row: Job, record: Apply
         const path = await helpers.writePdf([name, title, row.company].filter(Boolean).join(' - '), `${name}`, text)
         await ctx.chrome.setFiles('[data-jobapp-upload="1"]', [path])
         await ctx.chrome.settle(1200)
-        record.documents.push({ title, text })
+        record.documents = [...record.documents.filter(one => one.title !== title), { title, text }]
         ctx.log('step', `Wrote and uploaded: ${title}`)
         return say('Uploaded it. Read the page again to check it shows.')
       }),
@@ -331,6 +331,8 @@ export function applySpec(store: Store, row: Job, resumeText: string | null, isA
     ],
     output: Output,
     finish: (answer, ctx) => finish(store, row, record, answer, ctx),
+    // Once submit was pressed, nothing may press it again.
+    canRepeat: () => !record.sent && store.jobs.row(row.id)?.status === 'found',
     // Worked out once the session has stopped: an application the app saw go out stands, whatever the button said.
     leave: (runId, lane) => {
       if (record.sent) {

@@ -7,7 +7,7 @@ import { browserTools, REFUSE } from '../browser/tools'
 import type { Store } from '../db/store'
 import { linkedinTools } from '../portals/linkedin'
 import { linkedinNetworkTools } from '../portals/linkedin-network'
-import type { EmptySearches, MessagePlan, RequestBudget } from '../portals/linkedin-network'
+import type { EmptySearches, MessagePlan, RequestBudget, RequestTally } from '../portals/linkedin-network'
 import { onePlan } from '../runs/engine'
 import type { FlowSpec, RunPlan } from '../runs/engine'
 import { portalIdOf } from '../portals'
@@ -36,6 +36,8 @@ export function connectSpec(store: Store, company: Company, perCompany: number, 
   const profile = store.settings.profile()
   const job = store.connectJob(company.id)
   const before = knownAt(store, company.id)
+  // Kept over a session that starts again, so its company never gets more than its share.
+  const tally: RequestTally = { sent: 0 }
   const linkedinId = job?.portal === 'linkedin' ? portalIdOf('linkedin', job.portalLink) : null
 
   return {
@@ -63,7 +65,7 @@ export function connectSpec(store: Store, company: Company, perCompany: number, 
       .filter(line => line !== '' || true)
       .join('\n'),
     prompt: 'Send the connection requests.',
-    tools: ctx => [...linkedinTools(ctx, {}), ...linkedinNetworkTools(ctx, { connect: company, perCompany, budget, empties }), ...handOver(browserTools(ctx, REFUSE.connect))],
+    tools: ctx => [...linkedinTools(ctx, {}), ...linkedinNetworkTools(ctx, { connect: company, perCompany, tally, budget, empties }), ...handOver(browserTools(ctx, REFUSE.connect))],
     output: Output,
     finish: answer => {
       const sent = knownAt(store, company.id) - before

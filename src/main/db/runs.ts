@@ -229,8 +229,9 @@ export class Runs {
     return row ? toSummary({ ...row }) : null
   }
 
-  last(flow: Flow): RunSummary | null {
-    const row = this.db.prepare(`SELECT ${COLUMNS} FROM runs WHERE flow = ? ORDER BY id DESC LIMIT 1`).get(flow) as RunRow | undefined
+  /** The last run of this kind, or with `isDone` the last that did what it was for. */
+  last(flow: Flow, isDone = false): RunSummary | null {
+    const row = this.db.prepare(`SELECT ${COLUMNS} FROM runs WHERE flow = ? ${isDone ? "AND status = 'done'" : ''} ORDER BY id DESC LIMIT 1`).get(flow) as RunRow | undefined
     return row ? toSummary({ ...row }) : null
   }
 }
