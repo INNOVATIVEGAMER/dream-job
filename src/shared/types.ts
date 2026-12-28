@@ -187,12 +187,13 @@ export function workModeOf(text: string): WorkMode {
 /** Whether the posting was open the last time a run read it, or could not be read. */
 export type PostingState = 'open' | 'closed' | 'unreadable'
 
-export const DISCARD_REASONS = ['below-floor', 'over-ceiling', 'skipped-role', 'location', 'closed', 'other'] as const
+export const DISCARD_REASONS = ['below-floor', 'over-ceiling', 'too-junior', 'skipped-role', 'location', 'closed', 'other'] as const
 export type DiscardReason = (typeof DISCARD_REASONS)[number]
 
 export const DISCARD_REASON_NAMES: Record<DiscardReason, string> = {
   'below-floor': 'Below your floor',
   'over-ceiling': 'Over your ceiling',
+  'too-junior': 'An internship',
   'skipped-role': 'A role you skip',
   location: 'Location',
   closed: 'Closed',

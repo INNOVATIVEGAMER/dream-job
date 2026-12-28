@@ -3,6 +3,12 @@ import type { ExperienceFit, Profile, Role } from './types'
 /** An internship: it shows on the profile, but postings mean years of work, so it doesn't count toward them. */
 export const isInternship = (role: Pick<Role, 'title'>): boolean => /\binterns?(hip)?\b/i.test(role.title)
 
+/** More months of work than this, and an internship or a traineeship is behind the user. */
+const PAST_INTERNSHIPS = 24
+
+/** Whether a posting's title is an internship, a traineeship or an apprenticeship, for someone well past one. New-grad and junior roles are not. */
+export const isTooJunior = (title: string, months: number | null): boolean => (months ?? 0) > PAST_INTERNSHIPS && /\b(interns?(hip)?|trainees?(ship)?|apprentices?(hip)?)\b/i.test(title)
+
 /**
  * Months of experience from the roles, internships left out. Roles that
  * overlap count once: two jobs held at the same time are one stretch of time.

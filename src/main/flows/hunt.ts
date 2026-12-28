@@ -2,8 +2,9 @@ import { z } from 'zod'
 
 import { AT_ONCE, DISCARD_REASONS, HUNT_WINDOW_NAMES, PORTAL_NAMES, STAGES, WORK_MODES } from '../../shared/types'
 import { isPortalLink } from '../../shared/links'
+import { experienceMonths, isTooJunior } from '../../shared/profile'
 import { overCeiling } from '../../shared/years'
-import type { HuntWindow, Portal, Preferences, Profile } from '../../shared/types'
+import type { DiscardReason, HuntWindow, Portal, Preferences, Profile } from '../../shared/types'
 import { browserTools, guarded, refuse, REFUSE, say } from '../browser/tools'
 import type { Store } from '../db/store'
 import { huntTools, postingLink } from '../portals'
@@ -76,6 +77,7 @@ function howToSearch(portal: Portal, searches: Search[], prefs: Preferences): st
 }
 
 function system(prefs: Preferences, profile: Profile, portal: Portal, searches: Search[]): string {
+  const isPastInternships = isTooJunior('intern', experienceMonths(profile))
   return [
     `This session is a hunt on ${PORTAL_NAMES[portal]}: find new postings that fit the user, and record every one. Other portals may be hunted at the same time by other sessions.`,
     '',
@@ -96,7 +98,7 @@ function system(prefs: Preferences, profile: Profile, portal: Portal, searches: 
     '',
     'How to judge:',
     '- The kind of company is never a cut: product or services, recruiter, consultancy, employer of record, foreign or local, any size.',
-    '- Title and seniority never cut a posting. Years asked for are a ceiling: within it, any level is fine. Over it, discard as over-ceiling quoting the line, however well the work matches: add_posting discards it itself when min_years is over the ceiling. The years asked are the description\'s; a portal\'s own experience field counts only when the description states none.',
+    `- Title and seniority never cut a posting${isPastInternships ? ', but for one: an internship, a traineeship or an apprenticeship is discarded as too-junior, quoting its title. New-grad and junior roles are judged like any other' : ''}. Years asked for are a ceiling: within it, any level is fine. Over it, discard as over-ceiling quoting the line, however well the work matches: add_posting discards it itself when min_years is over the ceiling. The years asked are the description's; a portal's own experience field counts only when the description states none.`,
     '- Pay: discard as below-floor only when the whole band shown sits below the floor, quoting it. No pay shown is recorded as "not shown" and is never a reason.',
     '- A role that is mainly or heavily a kind the user skips: discard as skipped-role, quoting the line that shows it. Its title or its must-haves are enough: a title that names the skipped kind as the role\'s weight, or deep expertise in that kind of work among the requirements, rules it out. A role where that kind of work is one part among others is not skipped.',
     '- Work mode never rules a posting out, whatever modes the user prefers: the user sorts by it later. Record it as work_mode: remote, hybrid or onsite only when the posting says so (remote, work from home, hybrid, in office, on-site); a posting that names only a place is not-stated. Mode does not change the score.',
@@ -169,16 +171,18 @@ function recordTools(ctx: RunContext, portal: Portal, tallies: Tally[], onDecide
           if (store.jobs.findExisting({ portalLink: read.postingLink, link: applyLink, company: input.company, role: input.role })) return say('Already in the tracker: left as it is.')
           const never = store.neverShow.match(input.company)
           if (never) return refuse(`${input.company} is on never show again (${never.why}). Leave it.`)
-          // The ceiling is the user's, not a judgement: a job over it is discarded however well it matches.
-          const ceiling = store.settings.preferences().ceilingYears
-          if (overCeiling(years.value, ceiling) && years.quote) {
-            store.jobs.addDiscarded({ company: input.company, role: input.role, portal: input.portal, portalLink: read.postingLink, line: years.quote, reason: 'over-ceiling' }, ctx.runId)
+          // These are the user's own limits, not a judgement: a job past one is discarded however well it matches.
+          const discard = (reason: DiscardReason, line: string, why: string): ReturnType<typeof say> => {
+            store.jobs.addDiscarded({ company: input.company, role: input.role, portal: input.portal, portalLink: read.postingLink, line, reason }, ctx.runId)
             for (const tally of tallies) tally.discarded++
             ctx.count('discarded')
             ctx.changed('jobs')
-            ctx.log('step', `Discarded ${input.company}, ${input.role}: over-ceiling (asks ${years.value}+ years)`)
-            return say(`Discarded as over-ceiling: it asks ${years.value}+ years, over the user's ceiling of ${ceiling}.`)
+            ctx.log('step', `Discarded ${input.company}, ${input.role}: ${reason} (${why})`)
+            return say(`Discarded as ${reason}: ${why}.`)
           }
+          const { ceilingYears } = store.settings.preferences()
+          if (overCeiling(years.value, ceilingYears) && years.quote) return discard('over-ceiling', years.quote, `it asks ${years.value}+ years, over the user's ceiling of ${ceilingYears}`)
+          if (isTooJunior(input.role, experienceMonths(store.settings.profile()))) return discard('too-junior', input.role, 'an internship or a traineeship, which the user is well past')
           store.jobs.addFound(
             {
               company: input.company,
