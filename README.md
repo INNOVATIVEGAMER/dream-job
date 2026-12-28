@@ -61,7 +61,7 @@ It finds who you know, connects with who you don't, then asks in your own words.
 
 <img src=".github/assets/readme-referral.png" alt="The Ask for a referral window at a company: the job, the three people connected there picked, the people not connected yet greyed out, and a preview of the saved message as it will be sent">
 
-Blank connection requests to up to 10 new people per company, never with a note. Once they accept, your saved referral message goes word for word to the people you pick. No ask goes out for a job more than a year past your experience, or where a recruiting firm doesn't name who is hiring.
+Blank connection requests to up to 10 new people per company, never with a note: people who do the same kind of work, those who lead them, and a few recruiters. Nobody is asked until the app is sure which LinkedIn page is the company's. Once they accept, your saved referral message goes word for word to the people you pick. No ask goes out for a job more than a year past your experience, or where a recruiting firm doesn't name who is hiring.
 
 ## Or let it run every day.
 

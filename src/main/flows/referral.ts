@@ -1,16 +1,18 @@
 import { z } from 'zod'
 
 import type { Ask } from '../../shared/routine'
-import { AT_ONCE } from '../../shared/types'
-import type { Company } from '../../shared/types'
+import { AT_ONCE, PORTALS } from '../../shared/types'
+import type { Company, Job, Portal } from '../../shared/types'
 import { browserTools, REFUSE } from '../browser/tools'
 import type { Store } from '../db/store'
+import { CompanyPage } from '../portals/company-page'
 import { linkedinTools } from '../portals/linkedin'
 import { linkedinNetworkTools } from '../portals/linkedin-network'
 import type { EmptySearches, MessagePlan, RequestBudget, RequestTally } from '../portals/linkedin-network'
+import type { PostingRead } from '../portals/common'
 import { onePlan } from '../runs/engine'
 import type { FlowSpec, RunPlan } from '../runs/engine'
-import { portalIdOf } from '../portals'
+import { huntTools, portalIdOf, READ_BY } from '../portals'
 
 const Output = z.object({ summary: z.string().describe('One or two sentences on what this run did') })
 type Answer = z.infer<typeof Output>
@@ -25,6 +27,15 @@ const knownAt = (store: Store, companyId: number): number => {
   return counts ? counts.connected + counts.requested : 0
 }
 
+/** How a job's posting is read where it was found: the portal, and what its read_job takes. Null when it was found elsewhere. */
+function readingOf(job: Job | null): { portal: Portal; call: string } | null {
+  const portal = PORTALS.find(one => one === job?.portal)
+  if (!job || !portal) return null
+  const id = portalIdOf(portal, job.portalLink)
+  const how = READ_BY[portal] === 'id' ? id && `job id ${id}` : job.portalLink && `link ${job.portalLink}`
+  return how ? { portal, call: `${portal}_read_job (${how})` } : null
+}
+
 /**
  * Blank connection requests at one company the user found or applied to:
  * the wide end of the referral track. Nobody gets words from the user until
@@ -34,11 +45,13 @@ const knownAt = (store: Store, companyId: number): number => {
 export function connectSpec(store: Store, company: Company, perCompany: number, empties: EmptySearches, budget?: RequestBudget): FlowSpec<Answer> {
   const prefs = store.settings.preferences()
   const profile = store.settings.profile()
-  const job = store.connectJob(company.id)
+  const picked = store.connectJob(company.id)
+  const job = picked ? store.jobs.get(picked.id) : null
+  const reading = readingOf(job)
   const before = knownAt(store, company.id)
-  // Kept over a session that starts again, so its company never gets more than its share.
-  const tally: RequestTally = { sent: 0 }
-  const linkedinId = job?.portal === 'linkedin' ? portalIdOf('linkedin', job.portalLink) : null
+  // Both kept over a session that starts again: its company never gets more than its share, and its page is found once.
+  const tally: RequestTally = { sent: 0, recruiters: 0 }
+  const page = new CompanyPage(store, company, job)
 
   return {
     flow: 'connect',
@@ -50,13 +63,14 @@ export function connectSpec(store: Store, company: Company, perCompany: number, 
       'This run sends blank LinkedIn connection requests to people at a company the user is applying to or has applied to, so that once they accept, the user\'s approved referral message can go to them.',
       'A request never carries a note: linkedin_send_blank_request never adds one. Nothing in this run writes to anyone.',
       '',
-      `The company: ${company.name}${company.linkedinUrl ? ` (LinkedIn page ${company.linkedinUrl})` : ''}. Up to ${perCompany} new requests.`,
-      job ? `The job: ${job.status === 'found' ? 'about to apply for' : 'applied for'} "${job.role}"${linkedinId ? ` (LinkedIn job ${linkedinId})` : ''}.` : '',
+      `The company: ${company.name}${company.linkedinUrl ? ` (LinkedIn page ${company.linkedinUrl})` : ''}. At most ${perCompany} new requests.`,
+      job ? `The job: ${job.status === 'found' ? 'about to apply for' : 'applied for'} "${job.role}".${job.notes ? ` Notes on it: ${job.notes.slice(0, 1200)}` : ''}` : '',
       '',
       'Steps:',
-      '1. Find its LinkedIn page. For a LinkedIn job, linkedin_read_job gives the company page and the hiring team. Otherwise linkedin_find_people looks the company up by name.',
-      '2. linkedin_find_people with keywords for the user\'s field, loading more when too few come back.',
-      `3. Pick up to ${perCompany} people whose work is closest to the role: people doing the same kind of work, their managers, and anyone on the hiring team. Skip students, interns, and anyone whose headline says they have left.`,
+      reading ? `1. ${reading.call}: what the company does, and on LinkedIn its page and hiring team. If it does not open, go on without it.` : '1. The notes above are all there is of the posting.',
+      '2. linkedin_find_people with keywords for the kind of work the job is, loading more when too few come back. Companies share names: when it says the page is not yet known to be theirs, settle that first, as it tells you. If you cannot tell, send nothing, and say in your summary which pages it could be.',
+      `3. Pick the people who could speak for the user there: those doing the same kind of work as the job, those who lead them, at most three recruiters, and a small company's founder. Skip students, interns, and anyone whose headline says they have left or are looking for work.`,
+      `   ${perCompany} is a limit, never a target: two people who fit are better than ten who don't. IT support, IT consultants, sales, office, finance, HR other than recruiters, and headlines that don't say what someone does are left out, even when nobody else is there.`,
       '4. linkedin_send_blank_request for each. Someone already connected or already pending is recorded, not sent.',
       'If LinkedIn says the invitation limit is reached, stop sending at once and finish.',
       '',
@@ -65,10 +79,17 @@ export function connectSpec(store: Store, company: Company, perCompany: number, 
       .filter(line => line !== '' || true)
       .join('\n'),
     prompt: 'Send the connection requests.',
-    tools: ctx => [...linkedinTools(ctx, {}), ...linkedinNetworkTools(ctx, { connect: company, perCompany, tally, budget, empties }), ...handOver(browserTools(ctx, REFUSE.connect))],
+    tools: ctx => {
+      const heard = (read: PostingRead): void => page.heard(read)
+      const readers = reading && reading.portal !== 'linkedin' ? huntTools(ctx, reading.portal, { window: 'week', onSearch: () => undefined }, heard).filter(tool => tool.name === `${reading.portal}_read_job`) : []
+      return [...readers, ...linkedinTools(ctx, { onRead: heard }), ...linkedinNetworkTools(ctx, { connect: company, perCompany, tally, page, budget, empties }), ...handOver(browserTools(ctx, REFUSE.connect))]
+    },
     output: Output,
-    finish: answer => {
+    finish: (answer, ctx) => {
       const sent = knownAt(store, company.id) - before
+      if (page.isRead && !page.slug) ctx.count('unsure')
+      // LinkedIn was read and there was nobody to ask: it is left alone for a while. Signed out, or cut short by a limit, it is tried again.
+      if (page.isRead && sent === 0 && !ctx.halted()) store.companies.setLooked(company.id)
       return `${sent > 0 ? `${plural(sent, 'person', 'people')} added` : 'Nobody new'}. ${answer.summary}`
     },
     maxTurns: 150,

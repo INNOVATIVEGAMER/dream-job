@@ -34,6 +34,8 @@ export type PostingRead = {
    * whole text is the posting.
    */
   about?: string
+  /** The company the posting is by, and its LinkedIn page, where the portal links to it. */
+  company?: { name: string; page: string }
   /** The portal's own experience field, read by code: its name, its words, and the fewest years they state. */
   yearsField?: { name: string; text: string; min: number } | null
 }

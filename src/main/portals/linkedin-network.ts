@@ -5,12 +5,15 @@ import { z } from 'zod'
 import { fillTemplate, firstName } from '../../shared/referral'
 import type { Ask } from '../../shared/routine'
 import type { Company } from '../../shared/types'
-import { namedResume, say } from '../browser/tools'
+import { guarded, namedResume, say } from '../browser/tools'
+import { defineTool } from '../runs/engine'
 import type { AnyTool, RunContext } from '../runs/engine'
 import { clickPoint, markSite, portalTool, refuse, SCROLL_TO_END, sleep, waitFor } from './common'
+import { CompanyPage, slugOf } from './company-page'
 
 /*
  * LinkedIn's network tools, written from its live pages:
+ * - Which page is a company's own is worked out in company-page.ts.
  * - A company's people are at /company/<slug>/people/: one [role=listitem]
  *   per person (name, degree, headline, mutual connections) with a button
  *   labelled "Invite <name> to connect", "Follow <name>" (Connect sits under
@@ -51,12 +54,6 @@ export const vanityOf = (profile: string): string | null => {
 }
 
 export const profileUrl = (vanity: string): string => `https://www.linkedin.com/in/${encodeURIComponent(vanity)}/`
-
-/** A company page's slug, from its link or the slug itself. */
-const slugOf = (page: string): string | null => {
-  const match = page.match(/\/company\/([^/?#]+)/) ?? page.match(/^([a-z0-9][a-z0-9-]*)$/i)
-  return match?.[1] ?? null
-}
 
 type Person = { vanity: string; name: string; degree: string; headline: string; action: string }
 
@@ -137,25 +134,6 @@ const SHOW_MORE = String.raw`(() => {
   b.scrollIntoView({ behavior: 'instant', block: 'center' });
   const box = b.getBoundingClientRect();
   return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
-})()`
-
-/** A company's name without what a posting adds to it: "LearnTube.ai (backed by Google)" is "LearnTube.ai". */
-export const plainCompany = (name: string): string => name.replace(/\s*\([^)]*\)/g, '').trim() || name.trim()
-
-/** LinkedIn's company search for exactly this name: left alone it "corrects" Okta to Okra. */
-const companySearchUrl = (name: string): string =>
-  `https://www.linkedin.com/search/results/companies/?${new URLSearchParams({ keywords: plainCompany(name), spellCorrectionEnabled: 'false' }).toString()}`
-
-export const COMPANY_SEARCH = (name: string): string => String.raw`(() => {
-  const plain = text => (text || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
-  const wanted = plain(${JSON.stringify(plainCompany(name))});
-  const links = [...(document.querySelector('main') || document.body).querySelectorAll('a[href*="/company/"]')];
-  // A result's first line is its name; the rest is what it does and where.
-  const nameOf = a => plain((a.innerText || '').trim().split('\n')[0]);
-  const pick = links.find(a => nameOf(a) === wanted) || links.find(a => nameOf(a).startsWith(wanted + ' '));
-  if (!pick || !wanted) return { none: true, seen: [...new Set(links.map(a => (a.innerText || '').trim().split('\n')[0].slice(0, 40)).filter(Boolean))].slice(0, 5) };
-  const m = new URL(pick.href).pathname.match(/^\/company\/([^/]+)/);
-  return { slug: m ? m[1] : null, text: (pick.innerText || '').trim().split('\n')[0].slice(0, 60) };
 })()`
 
 /** The invite dialog: whether it offers Send without a note, and anything else it says. */
@@ -414,18 +392,6 @@ async function openBox(ctx: RunContext, shownFirst: string): Promise<boolean> {
   return waitFor(ctx, theirs, 12_000)
 }
 
-/** The company's LinkedIn slug: from its saved page, or LinkedIn's company search by name, which is then saved. */
-async function companySlug(ctx: RunContext, company: Company): Promise<string | null> {
-  const saved = company.linkedinUrl ? slugOf(company.linkedinUrl) : null
-  if (saved) return saved
-  await ctx.chrome.openPage(companySearchUrl(company.name))
-  await waitFor(ctx, `document.querySelector('main a[href*="/company/"]')`, 8000)
-  const found = await ctx.chrome.evaluate<{ slug?: string | null }>(COMPANY_SEARCH(company.name))
-  if (!found.slug) return null
-  ctx.store.companies.setLinks(company.id, { linkedinUrl: `https://www.linkedin.com/company/${found.slug}/` })
-  return found.slug
-}
-
 /** The user's 1st-degree connections who work at the company now, by LinkedIn's people search. */
 async function connectionsAt(ctx: RunContext, companyId: string): Promise<{ people: Found[]; signedOut: boolean }> {
   const people: Found[] = []
@@ -529,8 +495,19 @@ export type MessagePlan = { asks: Ask[]; resume: boolean }
 /** How many requests may still go, shared by every session of a run; `spent` is the line that ends it. */
 export type RequestBudget = { left: number; spent: string }
 
-/** Requests one company got in this run. */
-export type RequestTally = { sent: number }
+/** Requests one company got in this run, and how many of them went to its recruiters. */
+export type RequestTally = { sent: number; recruiters: number }
+
+/** Who a request may go to: people who could speak for the user, or pass their name on. Nobody else, so a number is never made up with strangers. */
+const WHY = {
+  'same-work': 'does the kind of work the job is, by their headline: an engineer for an engineering job',
+  leads: 'leads people who do that work: an engineering manager, a head of engineering, a CTO',
+  recruiter: "recruits for this company, or is on the posting's hiring team",
+  founder: 'founded or runs it, at a company of up to 200 people',
+} as const
+const WHYS = Object.keys(WHY) as [keyof typeof WHY, ...(keyof typeof WHY)[]]
+/** Requests to one company's recruiters in a run, at most. */
+const RECRUITERS = 3
 
 /** People pages in a row that say they hold people and gave none to read, over every session of a run. */
 export type EmptySearches = { inRow: number }
@@ -547,7 +524,7 @@ export const PEOPLE_UNREADABLE = "LinkedIn's lists of people can't be read"
  * list_new_connections; a company's refresh gets company_connections; a
  * referral session gets send_referral_message for one job.
  */
-export function linkedinNetworkTools(ctx: RunContext, which: { connect?: Company; budget?: RequestBudget; empties?: EmptySearches; perCompany?: number; tally?: RequestTally; check?: boolean; message?: MessagePlan; people?: Company }): AnyTool[] {
+export function linkedinNetworkTools(ctx: RunContext, which: { connect?: Company; budget?: RequestBudget; empties?: EmptySearches; perCompany?: number; tally?: RequestTally; page?: CompanyPage; check?: boolean; message?: MessagePlan; people?: Company }): AnyTool[] {
   const tools: AnyTool[] = []
   const { store } = ctx
 
@@ -561,17 +538,19 @@ export function linkedinNetworkTools(ctx: RunContext, which: { connect?: Company
         `Read the user's LinkedIn connections who work at ${company.name} now. Each one is recorded as working there and connected, and requests they had pending move to connected. Answers who was added and who accepted.`,
         {},
         async () => {
-          const slug = await companySlug(ctx, company)
-          if (!slug) return refuse(`No LinkedIn company page matched "${company.name}". The user can add its LinkedIn page on the company, then refresh again. Finish now.`)
+          const page = new CompanyPage(store, company)
+          const picked = await page.pick(ctx, company.name, null)
+          if (!('slug' in picked)) return refuse(`No one LinkedIn page is called "${company.name}". The user can add its LinkedIn page on the company, then refresh again. Finish now.`)
+          const { slug } = picked
           await ctx.chrome.openPage(`https://www.linkedin.com/company/${slug}/`)
           await waitFor(ctx, `document.querySelector('a[href*="currentCompany"]') || /Page not found|This page doesn.t exist/i.test(document.body.innerText) || ${SIGNED_OUT}`, 10_000)
-          const page = await ctx.chrome.evaluate<{ id: string | null; notFound: boolean; signedOut: boolean }>(COMPANY_ID_SCRIPT)
-          markSite(ctx, 'linkedin', page.signedOut ? 'signed-out' : 'signed-in')
-          if (page.signedOut) return refuse('LinkedIn is signed out in the app\'s Chrome. Call hand_to_user with what "sign-in", then try again.')
-          if (page.notFound) return refuse(`LinkedIn has no company page at /company/${slug}/. Finish now.`)
-          if (!page.id) return refuse(`The LinkedIn page /company/${slug}/ gives no link to its employees, so its people cannot be searched. Finish now.`)
+          const shown = await ctx.chrome.evaluate<{ id: string | null; notFound: boolean; signedOut: boolean }>(COMPANY_ID_SCRIPT)
+          markSite(ctx, 'linkedin', shown.signedOut ? 'signed-out' : 'signed-in')
+          if (shown.signedOut) return refuse('LinkedIn is signed out in the app\'s Chrome. Call hand_to_user with what "sign-in", then try again.')
+          if (shown.notFound) return refuse(`LinkedIn has no company page at /company/${slug}/. Finish now.`)
+          if (!shown.id) return refuse(`The LinkedIn page /company/${slug}/ gives no link to its employees, so its people cannot be searched. Finish now.`)
 
-          const result = await connectionsAt(ctx, page.id)
+          const result = await connectionsAt(ctx, shown.id)
           if (result.signedOut) return refuse('LinkedIn signed out during the search. Call hand_to_user with what "sign-in", then try again.')
 
           const added: string[] = []
@@ -617,31 +596,27 @@ export function linkedinNetworkTools(ctx: RunContext, which: { connect?: Company
 
   if (which.connect) {
     const company = which.connect
-    const { budget, empties, perCompany, tally = { sent: 0 } } = which
+    const { budget, empties, perCompany, tally = { sent: 0, recruiters: 0 } } = which
+    const theirs = which.page ?? new CompanyPage(store, company)
     tools.push(
       portalTool(
         ctx,
         'linkedin',
         'find_people',
-        'List people at a company on LinkedIn, those who fit the keywords first, such as a field or a title: name, degree, headline, and whether a connection request can go. People the user already knows are left out. Once is usually enough. Give the company\'s LinkedIn page (read_job gives it) or, without one, its name.',
+        'List people at a company on LinkedIn, those who fit the keywords first, such as a field or a title: name, degree, headline, and whether a connection request can go. People the user already knows are left out. Once is usually enough. The app finds the company\'s LinkedIn page itself, from the posting or by name, and says when it cannot tell which one is theirs.',
         {
           company: z.string().min(1).max(200).describe('The company\'s name'),
-          company_page: z.string().max(300).optional().describe('Its LinkedIn page link, linkedin.com/company/<slug>/...'),
+          company_page: z.string().max(300).optional().describe('One of the pages an earlier call listed, as /company/<slug>/. Never an address you made up'),
           keywords: z.string().max(100).describe('Words their profiles should match: the kind of work or a title, taken from the role or the user\'s field'),
           more: z.number().int().min(0).max(4).optional().describe('How many times to load more results, 0 by default'),
         },
         async ({ company: name, company_page, keywords, more }) => {
           const halted = ctx.halted()
           if (halted) return refuse(`${halted}. Stop searching and finish.`)
-          let slug = company_page ? slugOf(company_page) : company.linkedinUrl ? slugOf(company.linkedinUrl) : null
-          if (!slug) {
-            await ctx.chrome.openPage(companySearchUrl(name))
-            await waitFor(ctx, `document.querySelector('main a[href*="/company/"]')`, 8000)
-            const found = await ctx.chrome.evaluate<{ slug?: string | null; none?: boolean; seen?: string[] }>(COMPANY_SEARCH(name))
-            if (!found.slug) return refuse(`No LinkedIn company page matched "${name}". Pass its page as company_page, or finish.`)
-            slug = found.slug
-          }
-          if (!company.linkedinUrl) store.companies.setLinks(company.id, { linkedinUrl: `https://www.linkedin.com/company/${slug}/` })
+          const picked = await theirs.pick(ctx, name, company_page ? slugOf(company_page) : null)
+          if (!('slug' in picked)) return say(picked.line)
+          const { slug } = picked
+          await theirs.look(ctx, slug)
           const read = (): Promise<Members> => ctx.chrome.evaluate<Members>(PEOPLE_SCRIPT)
           await ctx.chrome.openPage(`https://www.linkedin.com/company/${slug}/people/`)
           await membersShown(ctx)
@@ -668,6 +643,8 @@ export function linkedinNetworkTools(ctx: RunContext, which: { connect?: Company
               return refuse(`${PEOPLE_UNREADABLE}: their pages say people work there and show none. Stop searching and finish.`)
             }
           }
+          // A page that says people work there and shows none was not read.
+          theirs.isRead = result.people.length > 0 || Number(result.total.replace(/,/g, '')) < EMPTY_MIN_MEMBERS
           const unknown = result.people.filter(person => !store.people.isKnown(profileUrl(person.vanity)))
           const fresh = byFit(unknown, keywords).slice(0, 40)
           return say(
@@ -681,9 +658,28 @@ export function linkedinNetworkTools(ctx: RunContext, which: { connect?: Company
                   .join(' | '),
               ),
               result.hasMore ? 'More results: yes (call again with more: 1 or higher).' : 'More results: no.',
+              ...(theirs.slug ? [] : ['', `NOT YET KNOWN to be ${company.name}'s own page: others may share the name. It says of itself:`, theirs.about(slug) || '(nothing that could be read)']),
+              ...(theirs.slug || !which.page ? [] : ['', 'Hold that against the posting: what the business does, where it is, how big it is. If they are plainly one company, call linkedin_confirm_page. If they differ, or you cannot tell, send nobody there a request.']),
             ].join('\n'),
           )
         },
+      ),
+      defineTool(
+        'linkedin_confirm_page',
+        `Says that a LinkedIn page is ${company.name}'s own, once what it says of itself and what the posting says show one and the same business. A shared name, or a shared field such as "software", is not enough. Requests can go to its people from then on.`,
+        {
+          company_page: z.string().min(1).max(300).describe('The page, as /company/<slug>/'),
+          page_says: z.string().min(1).max(400).describe('The words on that page that show it, copied exactly'),
+          posting_says: z.string().min(1).max(400).describe('The words of the posting they match, copied exactly from what read_job answered or the notes above'),
+        },
+        ({ company_page, page_says, posting_says }) =>
+          guarded(async () => {
+            const slug = slugOf(company_page)
+            const problem = slug ? theirs.confirm(slug, page_says, posting_says) : 'That is not a company page.'
+            if (problem) return refuse(problem)
+            ctx.log('step', `${company.name}'s LinkedIn page is /company/${slug}/`)
+            return say(`Kept as ${company.name}'s page. Requests can go.`)
+          }),
       ),
       portalTool(
         ctx,
@@ -694,13 +690,16 @@ export function linkedinNetworkTools(ctx: RunContext, which: { connect?: Company
           profile: z.string().max(300).describe('Their profile link, or the vanity name find_people gives'),
           name: z.string().min(1).max(120),
           headline: z.string().max(300).describe('Their headline, for the record'),
+          why: z.enum(WHYS).describe(`Why them: ${WHYS.map(key => `${key} (${WHY[key]})`).join('; ')}. Someone who is none of these gets no request`),
         },
-        async ({ profile, name, headline }) => {
+        async ({ profile, name, headline, why }) => {
           // LinkedIn's limit holds for the whole account: once one session meets it, none sends again.
           const halted = ctx.halted()
           if (halted) return refuse(`${halted}. Stop sending requests and finish.`)
           const vanity = vanityOf(profile)
           if (!vanity) return refuse('That is not a LinkedIn profile.')
+          // Strangers at another company of the same name must never get one.
+          if (which.page && !theirs.slug) return refuse(`Which LinkedIn page is ${company.name}'s is not known yet. Find it with linkedin_find_people, and confirm it with linkedin_confirm_page when it asks for that.`)
           const url = profileUrl(vanity)
           const person = { name, headline, profileUrl: url, companyId: company.id }
           const known = store.people.byProfile(url)
@@ -711,6 +710,7 @@ export function linkedinNetworkTools(ctx: RunContext, which: { connect?: Company
           }
 
           if (perCompany !== undefined && tally.sent >= perCompany) return refuse(`${perCompany} requests went to ${company.name}, which is all for one run. Finish now.`)
+          if (why === 'recruiter' && tally.recruiters >= RECRUITERS) return refuse(`${RECRUITERS} of ${company.name}'s recruiters got one already, which is enough. Go on with people who do the work, or finish.`)
           if (budget && budget.left <= 0) {
             ctx.halt(budget.spent)
             return refuse(`${budget.spent}. Stop sending requests and finish.`)
@@ -746,6 +746,7 @@ export function linkedinNetworkTools(ctx: RunContext, which: { connect?: Company
             }
             store.people.addRequested(person, ctx.runId)
             tally.sent++
+            if (why === 'recruiter') tally.recruiters++
             if (budget && budget.left <= 0) ctx.halt(budget.spent)
             ctx.count('sent')
             ctx.changed('people')

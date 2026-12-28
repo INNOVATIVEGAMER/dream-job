@@ -150,6 +150,11 @@ export class RoutineStore {
       .run(personId, isFinal ? MESSAGE_TRIES : 1, now(), why.slice(0, 300))
   }
 
+  /** Companies where people were looked for since a moment, and nobody was found to ask. */
+  lookedSince(at: string): Set<number> {
+    return new Set(this.db.prepare('SELECT id FROM companies WHERE looked >= ?').all(at).map(row => Number((row as { id: number }).id)))
+  }
+
   /**
    * Companies the user applied to where the app has reached nobody yet, the
    * newest application first: where requests go once today's are done.

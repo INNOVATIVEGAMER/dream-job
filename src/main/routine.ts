@@ -18,6 +18,8 @@ const SESSIONS = 2
 const OTHER_MINUTES = 90
 /** A posting not read for this long is read again before anyone is asked about it. */
 const POSTING_DAYS = 7
+/** A company where nobody was found to ask, or whose LinkedIn page could not be told, is left alone for this long. */
+const LOOKED_DAYS = 7
 /** Emails the check reads: a routine runs once a day, so more than a check started by hand. */
 const EMAILS = 100
 
@@ -316,13 +318,16 @@ export class Routine {
       const applyRun = this.state?.steps.find(step => step.key === 'apply')?.runId
       const today = applyRun ? store.jobs.appliedByRun(applyRun).map(job => job.companyId) : []
       // Not every company has ten people to reach, so more are lined up than ten each would need.
-      const companies = [...new Set([...today, ...store.routine.unreached()])].filter(companyId => store.connectJob(companyId)).slice(0, Math.max(5, Math.ceil(requests / 2)))
+      const looked = store.routine.lookedSince(new Date(this.now().getTime() - LOOKED_DAYS * 24 * HOUR).toISOString())
+      const companies = [...new Set([...today, ...store.routine.unreached()])].filter(companyId => !looked.has(companyId) && store.connectJob(companyId)).slice(0, Math.max(5, Math.ceil(requests / 2)))
       if (!companies.length) return { result: 'No company left to send requests at', run: null }
       const run = await this.run('connect', () => flows.connectUpTo(companies, requests, how))
       const count = store.routine.count(run.id)
       const limited = /invitation limit/i.test(run.result ?? '') ? ". LinkedIn's own limit was reached" : ''
       const hasFailed = (run.result ?? '').includes(PEOPLE_UNREADABLE)
-      return { result: `${count.requests} sent at ${plural(count.requestCompanies, 'company', 'companies')}${limited}${hasFailed ? `. ${PEOPLE_UNREADABLE}` : ''}`, run, hasFailed }
+      const unsure = run.lanes.filter(lane => lane.counts['unsure']).map(lane => lane.title)
+      const which = unsure.length ? `. Not sure which LinkedIn page is theirs, so nobody was asked: ${unsure.join(', ')}. Add it on the company's page` : ''
+      return { result: `${count.requests} sent at ${plural(count.requestCompanies, 'company', 'companies')}${limited}${hasFailed ? `. ${PEOPLE_UNREADABLE}` : which}`, run, hasFailed }
     },
   }
 

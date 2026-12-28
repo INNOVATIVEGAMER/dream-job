@@ -307,7 +307,7 @@ export function linkedinTools(ctx: RunContext, options: { hunt?: HuntHooks; appl
         ctx.count('read')
         if (options.apply) options.apply.posting = { closed: job.closed, route: job.route, applyUrl: job.applyUrl }
         const text = formatJob(job, job_id)
-        options.onRead?.({ portal: 'linkedin', jobId: job_id, postingLink: jobUrl(job_id), route: job.route, applyUrl: job.applyUrl, closed: job.closed, text })
+        options.onRead?.({ portal: 'linkedin', jobId: job_id, postingLink: jobUrl(job_id), route: job.route, applyUrl: job.applyUrl, closed: job.closed, text, company: { name: job.company, page: job.companyInfo.link } })
         return say(text)
       },
     ),

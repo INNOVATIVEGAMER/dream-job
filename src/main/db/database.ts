@@ -518,6 +518,9 @@ const MIGRATIONS: Migration[] = [
         why TEXT NOT NULL
       );
     `),
+
+  // When a session last looked for people at a company and found nobody to ask: a routine leaves it alone for a while.
+  db => db.exec('ALTER TABLE companies ADD COLUMN looked TEXT'),
 ]
 
 type StepRow = { id: number; at: string; kind: string; text: string }

@@ -79,10 +79,15 @@ export class Companies {
       .run(links.linkedinUrl ?? current.linkedinUrl, links.website ?? current.website, links.headcount ?? current.headcount, now(), id)
   }
 
-  /** One detail you set on the company's page; empty clears it. */
+  /** Notes that people were looked for there, and nobody was found to ask. */
+  setLooked(id: number): void {
+    this.db.prepare('UPDATE companies SET looked = ? WHERE id = ?').run(now(), id)
+  }
+
+  /** One detail you set on the company's page; empty clears it. With its LinkedIn page given, people are looked for there again. */
   setDetail(id: number, detail: 'headcount' | 'linkedinUrl' | 'website', value: string | null): void {
     const column = { headcount: 'headcount', linkedinUrl: 'linkedin_url', website: 'website' }[detail]
-    const result = this.db.prepare(`UPDATE companies SET ${column} = ?, updated = ? WHERE id = ?`).run(value, now(), id)
+    const result = this.db.prepare(`UPDATE companies SET ${column} = ?, updated = ?${detail === 'linkedinUrl' ? ', looked = NULL' : ''} WHERE id = ?`).run(value, now(), id)
     if (Number(result.changes) !== 1) throw new Error(`no company with id ${id}`)
   }
 
