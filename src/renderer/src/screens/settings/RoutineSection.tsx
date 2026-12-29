@@ -1,8 +1,9 @@
+import { useState } from 'react'
 import type { JSX, ReactNode } from 'react'
 
 import { ArrowsClockwiseIcon, ChatTextIcon, EnvelopeIcon, MagnifyingGlassIcon, PaperPlaneTiltIcon, PlayIcon, UserPlusIcon } from '@phosphor-icons/react'
 
-import { isTime, MESSAGES_FROM_BEFORE, MESSAGES_PER_COMPANY, ROUTINE_STEP_NAMES, ROUTINE_STEPS } from '../../../../shared/routine'
+import { isTime, MESSAGES_FROM_BEFORE, MESSAGES_PER_COMPANY, ROUTINE_STEP_NAMES, ROUTINE_STEPS, wakeTime } from '../../../../shared/routine'
 import type { RoutineSettings, RoutineStepKey } from '../../../../shared/routine'
 import { REQUESTS_PER_COMPANY } from '../../../../shared/types'
 import type { Settings as SettingsValue } from '../../../../shared/types'
@@ -26,6 +27,32 @@ const STEP: Record<RoutineStepKey, { icon: ReactNode; does: string }> = {
 }
 
 const isValid = (value: RoutineSettings): boolean => isTime(value.time) && Number.isInteger(value.requestsPerDay) && value.requestsPerDay >= 0 && value.requestsPerDay <= 200
+
+/** Whether macOS wakes the computer for the routine. macOS keeps the time itself and asks for a password to change it, so a new routine time is sent to it with a press. */
+function WakeControl({ time }: { time: string }): JSX.Element {
+  const wake = useData(() => api.routine.wake(), [], ['routine'])
+  const [isAsking, setIsAsking] = useState(false)
+  const at = wake.data?.at ?? null
+  const set = async (isOn: boolean): Promise<void> => {
+    setIsAsking(true)
+    await attempt(() => api.routine.setWake(isOn))
+    setIsAsking(false)
+    wake.reload()
+  }
+  return (
+    <End>
+      <div className="nx:flex nx:items-center nx:gap-3">
+        {at && <span className="nx:typography-body-small nx:text-muted-foreground">Wakes at {at}</span>}
+        {at && isTime(time) && at !== wakeTime(time) && (
+          <Button variant="outline" size="sm" disabled={isAsking} onClick={() => void set(true)}>
+            Change to {wakeTime(time)}
+          </Button>
+        )}
+        <Switch id="routine-wake" checked={at !== null} disabled={isAsking || !wake.data} onCheckedChange={isOn => void set(isOn)} />
+      </div>
+    </End>
+  )
+}
 
 /** The daily routine: whether it runs, when, and how many requests it sends. Everything goes without a review. */
 export function RoutineSection({ settings }: { settings: SettingsValue }): JSX.Element {
@@ -68,7 +95,7 @@ export function RoutineSection({ settings }: { settings: SettingsValue }): JSX.E
           {
             label: 'Starts at',
             id: 'routine-time',
-            tip: 'If your computer is asleep then, it starts when it wakes.',
+            tip: 'If your Mac is asleep then, it starts a minute after you open it, later the same day.',
             control: (
               <End>
                 <div className="nx:w-32">
@@ -76,6 +103,12 @@ export function RoutineSection({ settings }: { settings: SettingsValue }): JSX.E
                 </div>
               </End>
             ),
+          },
+          {
+            label: 'Wake the Mac',
+            id: 'routine-wake',
+            tip: 'A minute before, so it runs while you are away. Leave the lid open and the Mac plugged in: with the lid closed it cannot run. macOS asks for your password.',
+            control: <WakeControl time={routine.time} />,
           },
           {
             label: 'Requests a day',

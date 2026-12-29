@@ -101,6 +101,16 @@ export type SiteAccount = { id: number; host: string; email: string; how: 'passw
 
 export const isTime = (value: string): boolean => /^([01]\d|2[0-3]):[0-5]\d$/.test(value)
 
+/** When the computer is woken for a routine at `time`: a minute before. */
+export function wakeTime(time: string): string {
+  const [hours = 0, minutes = 0] = time.split(':').map(Number)
+  const at = (hours * 60 + minutes + 24 * 60 - 1) % (24 * 60)
+  return `${String(Math.floor(at / 60)).padStart(2, '0')}:${String(at % 60).padStart(2, '0')}`
+}
+
+/** When macOS wakes the computer by itself each day: for the routine, or at a time something else set. */
+export type WakeState = { at: string | null; other: string | null }
+
 /** The day a moment falls on, YYYY-MM-DD in local time. */
 export function localDay(at: Date): string {
   const pad = (n: number): string => String(n).padStart(2, '0')

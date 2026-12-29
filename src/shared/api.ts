@@ -1,4 +1,4 @@
-import type { LeftJob, RoutineDetail, RoutineSettings, SiteAccount } from './routine'
+import type { LeftJob, RoutineDetail, RoutineSettings, SiteAccount, WakeState } from './routine'
 import type { FundedList, FundedMessageRow, FundedQuery, FundedRun, FundedSettings, FundingHuntOptions, MessageEdit } from './funded'
 import type {
   Activity,
@@ -192,6 +192,10 @@ export type JobAppApi = {
     /** Starts the daily routine now, whatever its time. */
     start: () => Promise<number>
     stop: () => Promise<void>
+    /** When macOS wakes the computer for it. */
+    wake: () => Promise<WakeState>
+    /** Has macOS wake the computer before the routine's time each day, or no longer. macOS asks for a password. */
+    setWake: (isOn: boolean) => Promise<WakeState>
     /** A routine, what it applied to and what it left; null for the last one, which lists every job still left. */
     get: (id: number | null) => Promise<RoutineDetail | null>
     /** The found jobs left for you: by one run, or every one. */
@@ -317,6 +321,8 @@ export const CHANNELS = [
   'flows:rewrite',
   'routine:start',
   'routine:stop',
+  'routine:wake',
+  'routine:setWake',
   'routine:get',
   'routine:left',
   'routine:showTab',

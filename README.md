@@ -69,7 +69,7 @@ Set a time in Settings, Daily routine, and it does the whole search on its own, 
 
 It checks your email, sees who accepted your requests, sends your referral message, hunts, applies to every job it found, and sends connection requests at those companies. Referral messages are spread out: companies take turns, two a day at most each. Requests stop at the number you set, or when LinkedIn says you reached its limit.
 
-It is off until you turn it on. The app has to be open: with the routine on, the installed app opens when you log in and stays open with its window closed. If your computer is asleep or offline at the time, it starts once it is awake and online, later the same day. If the internet drops partway, the routine waits and then goes on.
+It is off until you turn it on. The app has to be open: with the routine on, the installed app opens when you log in and stays open with its window closed. It can have your Mac wake itself a minute before, as long as the lid is open; macOS asks for your password once. If the Mac is asleep or offline at the time, it starts once it is awake and online, later the same day. If it falls asleep or the internet drops partway, the routine waits and then goes on.
 
 ## Funded startups. Before the job is posted.
 

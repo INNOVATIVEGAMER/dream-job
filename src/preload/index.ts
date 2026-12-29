@@ -94,6 +94,8 @@ const api: JobAppApi = {
   routine: {
     start: call('routine:start'),
     stop: call('routine:stop'),
+    wake: call('routine:wake'),
+    setWake: call('routine:setWake'),
     get: call('routine:get'),
     left: call('routine:left'),
     showTab: call('routine:showTab'),

@@ -8,6 +8,7 @@ import type { Store } from './db/store'
 import type { Flows } from './flows'
 import { APPLY_MINUTES } from './flows/apply'
 import { isCheckable } from './flows/postings'
+import type { Awake } from './awake'
 import type { Internet } from './internet'
 import { PEOPLE_UNREADABLE } from './portals/linkedin-network'
 import type { RunEngine, RunHow } from './runs/engine'
@@ -22,6 +23,9 @@ const POSTING_DAYS = 7
 const LOOKED_DAYS = 7
 /** Emails the check reads: a routine runs once a day, so more than a check started by hand. */
 const EMAILS = 100
+
+/** Minutes before its time from which the computer is kept from going back to sleep. */
+const NEAR_MINUTES = 3
 
 /** How long a filled form stays open for the user before a routine closes it. */
 const KEPT_HOURS = 12
@@ -38,6 +42,9 @@ export type RoutineDeps = {
   engine: RunEngine
   flows: Flows
   internet: Internet
+  awake: Awake
+  /** The lid is closed: the computer goes back to sleep in a moment. */
+  isLidShut: () => Promise<boolean>
   ensureChrome: () => Promise<void>
   chromeMode: () => ChromeMode
   /** Looks at Claude Code afresh and answers what it found. */
@@ -74,19 +81,26 @@ export class Routine {
 
   /** Called every little while: starts the routine when its time has come and nothing else runs. */
   async tick(): Promise<void> {
-    const { store, internet } = this.deps
+    const { store, internet, awake, isLidShut } = this.deps
+    // Woken for a moment with its lid closed, the computer is gone again before anything is done.
+    if (!awake.isAwake()) return
     // Once found away it is looked for until it is back: the screens say so meanwhile.
     if (internet.isOff && !(await internet.isOn())) return
     // Without internet nothing could be done: the routine keeps its turn, and the next look tries again.
-    if (!this.isDue() || !(await internet.isOn()) || !this.isDue()) return
+    if (!this.isDue() || (await isLidShut()) || !(await internet.isOn()) || !this.isDue()) return
     // Marked before it starts: whatever happens next, today's has had its turn.
     store.settings.setRoutineClock({ ...store.settings.routineClock(), lastDay: localDay(this.now()) })
     await this.start()
   }
 
-  private isDue(): boolean {
+  /** Whether it is about to start, or waits to: the computer should not go back to sleep. */
+  isNear(): boolean {
+    return this.isDue(new Date(this.now().getTime() + NEAR_MINUTES * 60_000))
+  }
+
+  private isDue(at = this.now()): boolean {
     const { store, engine } = this.deps
-    return !this.isRunning() && !engine.isBusy() && store.settings.isSetUp() && isDue(store.settings.routine(), store.settings.routineClock(), this.now())
+    return !this.isRunning() && !engine.isBusy() && store.settings.isSetUp() && isDue(store.settings.routine(), store.settings.routineClock(), at)
   }
 
   /** Starts a routine now and answers its id at once; it carries on in the background. */
@@ -172,6 +186,7 @@ export class Routine {
       await engine.closeKept(KEPT_HOURS * HOUR)
       let isLost = false
       for (const key of ROUTINE_STEPS) {
+        if (!(await this.deps.awake.back(() => this.isStopping))) break
         // A step waits for the internet by itself. Once it gave up, the rest would do the same.
         isLost = !(await internet.back(() => this.isStopping)) && !this.isStopping
         if (isLost || this.isStopping) break

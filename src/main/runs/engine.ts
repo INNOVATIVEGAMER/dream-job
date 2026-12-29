@@ -35,6 +35,7 @@ import type {
 import type { ChromeController, PageDriver, Tab } from '../browser/chrome'
 import { LiveForm } from '../browser/form'
 import { claudeEnv, findClaude, modelOption } from '../claude'
+import type { Awake } from '../awake'
 import type { Store } from '../db/store'
 import type { Internet } from '../internet'
 import type { Vault } from '../vault'
@@ -49,7 +50,9 @@ const SAVED_LANE_FIELDS: (keyof RunLane)[] = ['status', 'started', 'ended', 'res
 const STAGGER_MS = 2000
 /** How often a form is read again while its session waits on the user, who may be typing in Chrome. */
 const FORM_WATCH_MS = 2000
-/** A session that lost the internet starts again this many times at most. */
+/** How often a session's time is looked at. */
+const LIMIT_CHECK_MS = 5_000
+/** A session that lost the internet, or slept too long to go on, starts again this many times at most. */
 const REPEATS = 2
 /** What Claude Code says when nothing answers it. */
 const UNANSWERED = /reach the API server|connection error|ENOTFOUND|EAI_AGAIN|ENETDOWN|ENETUNREACH|EHOSTUNREACH|ECONNREFUSED|ECONNRESET|ETIMEDOUT/i
@@ -285,6 +288,7 @@ export type EngineDeps = {
   vault: Vault
   writePdf: (name: string, title: string, text: string) => Promise<string>
   internet: Internet
+  awake: Awake
 }
 
 /** One session while it runs: its state on screen, its Claude Code session, its tab. */
@@ -297,6 +301,8 @@ type Lane = {
   tab: Tab | null
   /** Usage of turns so far, until the session's result gives the totals. */
   turns: number
+  /** What the computer had slept when it started: more than that later is sleep in between. */
+  asleep: number
   /** What earlier tries that lost the internet used, and how many there were. */
   spent: RunUsage
   repeats: number
@@ -339,8 +345,9 @@ export class RunEngine {
   private how: RunHow = {}
   /** The daily routine that has the engine to itself, between its steps too. */
   private heldBy: number | null = null
-  /** Sessions waiting for the internet, all on the same wait. */
+  /** Sessions waiting for the internet, all on the same wait, and those waiting for the computer to wake up. */
   private comingBack: Promise<void> | null = null
+  private wakingUp: Promise<void> | null = null
   private ending: { promise: Promise<RunState>; resolve: (state: RunState) => void } | null = null
   /** Tabs with a filled form left open for the user, by job. */
   private readonly kept = new Map<number, { tab: Tab; at: number }>()
@@ -415,6 +422,7 @@ export class RunEngine {
       end: null,
       tab: null,
       turns: 0,
+      asleep: 0,
       spent: { ...NO_USAGE },
       repeats: 0,
       isAgain: false,
@@ -556,6 +564,7 @@ export class RunEngine {
     const worker = async (slot: number): Promise<void> => {
       await sleep(slot * STAGGER_MS)
       while (canGoOn()) {
+        await this.awake()
         await this.online()
         if (!canGoOn()) return
         const lane = queue.shift()!
@@ -578,6 +587,20 @@ export class RunEngine {
       }
     }
     this.finishRun(plan)
+  }
+
+  /** With nobody there, sessions stand still while the computer sleeps: in the moments it wakes with its lid closed, no page gets to load. */
+  private awake(): Promise<void> {
+    if (!this.how.isAlone) return Promise.resolve()
+    this.wakingUp ??= this.wakeUp().finally(() => (this.wakingUp = null))
+    return this.wakingUp
+  }
+
+  private async wakeUp(): Promise<void> {
+    const { awake } = this.deps
+    if (awake.isAwake()) return
+    this.logRun('warn', 'The Mac went to sleep: waiting until it is awake')
+    if (await awake.back(() => this.isStopping || !!this.haltReason)) this.logRun('step', 'The Mac is awake again')
   }
 
   /** With nobody there, sessions wait for the internet instead of failing one after another. The user hears at once in a run of theirs. */
@@ -634,7 +657,9 @@ export class RunEngine {
     }
     const ctx = this.context(plan, runId, lane, tab)
     lane.ctx = ctx
-    const tools = spec.tools(ctx).map(one => (lane.form ? this.followed(lane, lane.form, one) : one))
+    const tools = spec.tools(ctx).map(one => this.whenAwake(lane.form ? this.followed(lane, lane.form, one) : one))
+    lane.asleep = this.deps.awake.asleep()
+    const began = Date.now()
     const end = new AbortController()
     const session = query({
       prompt: oneMessage(spec.prompt, end.signal),
@@ -659,17 +684,19 @@ export class RunEngine {
     })
     lane.session = session
     lane.end = end
-    // Nobody need be watching: a session that goes on too long is stopped, first politely.
-    const limit = this.how.maxMinutes
-      ? setTimeout(() => {
+    // Nobody need be watching: a session that goes on too long is stopped, first politely. Time asleep is no time spent.
+    const { maxMinutes } = this.how
+    const limit = maxMinutes
+      ? setInterval(() => {
+          if (lane.timedOut || Date.now() - began - (this.deps.awake.asleep() - lane.asleep) < maxMinutes * 60_000) return
           lane.timedOut = true
-          this.log(lane, 'warn', `Stopped: it took longer than ${this.how.maxMinutes} minutes`)
+          this.log(lane, 'warn', `Stopped: it took longer than ${maxMinutes} minutes`)
           void session.interrupt().catch(() => undefined)
           setTimeout(() => {
             end.abort()
             session.close()
           }, 10_000)
-        }, this.how.maxMinutes * 60_000)
+        }, LIMIT_CHECK_MS)
       : null
 
     try {
@@ -678,7 +705,7 @@ export class RunEngine {
     } catch (error) {
       if (isActive(lane.state.status) && !lane.isAgain) await this.breakOff(plan, lane, `The session failed: ${error instanceof Error ? error.message : String(error)}`)
     } finally {
-      if (limit) clearTimeout(limit)
+      if (limit) clearInterval(limit)
       this.cancelCards(waiter => waiter === lane)
       end.abort()
       session.close()
@@ -736,6 +763,17 @@ export class RunEngine {
         vault: this.deps.vault,
         writePdf: this.deps.writePdf,
         mailSince: null,
+      },
+    }
+  }
+
+  /** A tool that waits for the computer to be awake before it does anything. */
+  private whenAwake(one: AnyTool): AnyTool {
+    return {
+      ...one,
+      handler: async (args, extra) => {
+        await this.awake()
+        return one.handler(args, extra)
       },
     }
   }
@@ -871,14 +909,16 @@ export class RunEngine {
     this.refresh(plan)
   }
 
-  /** A session that broke off. With nobody there, one that lost the internet goes back in line, unless something it did would be done twice; any other ends. */
+  /** A session that broke off. With nobody there, one that lost the internet or slept goes back in line, unless something it did would be done twice; any other ends. */
   private async breakOff(plan: RunPlan, lane: Lane, failure: string): Promise<void> {
     const isEnding = (): boolean => lane.leaving || lane.timedOut || this.isStopping
     const isLost = !isEnding() && (UNANSWERED.test(failure) || !(await this.deps.internet.isOn()))
-    if (isLost && !isEnding() && this.how.isAlone && !lane.left && lane.repeats < REPEATS && (lane.spec.canRepeat?.() ?? true)) {
+    // Asleep, its line to Claude goes dead: the same as losing the internet.
+    const hasSlept = this.deps.awake.asleep() > lane.asleep && !/error_max_/.test(failure)
+    if ((isLost || hasSlept) && !isEnding() && this.how.isAlone && !lane.left && lane.repeats < REPEATS && (lane.spec.canRepeat?.() ?? true)) {
       lane.repeats++
       lane.isAgain = true
-      this.log(lane, 'warn', 'Claude could not be reached: this starts again when the internet is back')
+      this.log(lane, 'warn', isLost ? 'Claude could not be reached: this starts again when the internet is back' : 'It broke off while the Mac slept: this starts again')
       return
     }
     this.endEarly(plan, lane, isLost ? UNREACHED : failure)

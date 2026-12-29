@@ -21,6 +21,7 @@ import type { Store } from './db/store'
 import type { Flows } from './flows'
 import { importResume } from './flows/resume'
 import type { Routine } from './routine'
+import type { Wake } from './wake'
 import type { RunEngine } from './runs/engine'
 import type { Vault } from './vault'
 import { CardAnswerSchema, CompanyEdit, CompanyQuery, ConnectOptions, FundedQuery, FundingHuntOptions, HuntOptions, id, JobEdit, MessageEdit, NewJob, ReferralOptions, RunQuery, short } from './schemas'
@@ -32,6 +33,7 @@ export type IpcDeps = {
   chat: ChatService
   flows: Flows
   routine: Routine
+  wake: Wake
   vault: Vault
   /** The routine's settings changed: whether the app opens at log-in follows them. */
   routineChanged: () => void
@@ -214,6 +216,8 @@ export function registerIpc(deps: IpcDeps): void {
 
     'routine:start': () => deps.routine.start(),
     'routine:stop': () => deps.routine.stop(),
+    'routine:wake': () => deps.wake.state(),
+    'routine:setWake': isOn => deps.wake.set(z.boolean().parse(isOn) ? store.settings.routine().time : null),
     'routine:get': routineId => deps.routine.detail(routineId === null || routineId === undefined ? null : id.parse(routineId)),
     'routine:left': runId => {
       const kept = deps.engine.keptJobs()

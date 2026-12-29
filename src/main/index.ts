@@ -1,11 +1,12 @@
 import { copyFileSync, existsSync, mkdirSync, renameSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { app, BrowserWindow, net, powerMonitor, powerSaveBlocker, safeStorage, screen } from 'electron'
+import { app, BrowserWindow, net, powerSaveBlocker, safeStorage, screen } from 'electron'
 
 import type { AppStatus, ChatState, ClaudeStatus, DataTopic, RunState } from '../shared/types'
 import { ChromeController } from './browser/chrome'
 import { ChatService } from './chat/service'
+import { Awake, BEAT_MS } from './awake'
 import type { Bounds } from './browser/chrome'
 import { checkClaude } from './claude'
 import { Store } from './db/store'
@@ -16,6 +17,7 @@ import { writePdf } from './pdf'
 import { Routine } from './routine'
 import { RunEngine } from './runs/engine'
 import { Vault } from './vault'
+import { isLidShut, Wake, wakeScreen } from './wake'
 
 // One data folder for the app from the repository and the packaged app alike,
 // whatever name each runs under. Dream Job was first called Job App: its folder moves
@@ -126,9 +128,13 @@ const internet = new Internet({
   },
 })
 
+const awake = new Awake({ onWake: () => void holdForRoutine(true) })
+const wake = new Wake()
+
 const engine = new RunEngine({
   store,
   internet,
+  awake,
   vault,
   writePdf: (name, title, text) => writePdf(join(dataDir, 'attach'), name, title, text),
   chrome,
@@ -145,13 +151,26 @@ const flows = new Flows(engine, store, resumePath)
 
 let isRoutineOn = false
 let awakeId: number | null = null
+/** Kept from sleeping until then, for a routine that is about to start. */
+let heldUntil = 0
+/** Woken for the routine, the computer is held this long for it to start. */
+const HOLD_MS = 5 * 60_000
 
-/** Keeps the computer from sleeping while a routine works, but not while it only waits for the internet. */
+/** Keeps the computer from sleeping while a routine works or is about to, but not while it only waits for the internet. */
 function stayAwake(): void {
-  const isNeeded = isRoutineOn && !internet.isOff
+  const isNeeded = (isRoutineOn && !internet.isOff) || Date.now() < heldUntil
   if (isNeeded === (awakeId !== null)) return
   if (awakeId !== null) powerSaveBlocker.stop(awakeId)
   awakeId = isNeeded ? powerSaveBlocker.start('prevent-app-suspension') : null
+}
+
+/** With nobody there, the computer would sleep in the minutes before the routine, or again within a minute of being woken for it. With its lid closed it sleeps whatever is asked. */
+async function holdForRoutine(hasWoken: boolean): Promise<void> {
+  if (!routine.isNear() || (await isLidShut())) return
+  heldUntil = Date.now() + HOLD_MS
+  stayAwake()
+  setTimeout(stayAwake, HOLD_MS + 1000)
+  if (hasWoken) wakeScreen()
 }
 
 const routine = new Routine({
@@ -159,6 +178,8 @@ const routine = new Routine({
   engine,
   flows,
   internet,
+  awake,
+  isLidShut,
   ensureChrome: () => openChrome('controlled'),
   chromeMode: () => chrome.current().mode,
   checkClaude: async () => {
@@ -276,6 +297,7 @@ registerIpc({
   chat,
   flows,
   routine,
+  wake,
   vault,
   routineChanged: openAtLogin,
   window: () => win,
@@ -297,10 +319,12 @@ void app.whenReady().then(() => {
   openAtLogin()
   // Asks the keychain once while the user is likely there: later it answers without asking.
   if (store.settings.routine().enabled && safeStorage.isEncryptionAvailable()) safeStorage.encryptString('ready')
-  const tick = (): void => void routine.tick().catch((error: unknown) => console.error('The daily routine did not start:', error))
+  const tick = (): void => {
+    if (!internet.isOff && Date.now() >= heldUntil) void holdForRoutine(false)
+    void routine.tick().catch((error: unknown) => console.error('The daily routine did not start:', error))
+  }
   setInterval(tick, TICK_MS)
-  // Woken past the time: a moment for the network to come back, then it starts.
-  powerMonitor.on('resume', () => setTimeout(tick, 15_000))
+  setInterval(() => awake.beat(), BEAT_MS)
   // Once Claude Code checks out, the email check runs if the user asked for it at start-up.
   void runClaudeCheck().then(() => (claude.state === 'ok' ? flows.emailOnOpen() : undefined))
   app.on('activate', () => showWindow())
