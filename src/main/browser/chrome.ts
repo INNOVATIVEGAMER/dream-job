@@ -12,6 +12,8 @@ import { GUARD_SCRIPT } from './page-scripts'
 import { paced } from './pace'
 
 const START_URL = 'about:blank'
+/** The longest Chrome may take to answer for a page. */
+const OPEN_MS = 45_000
 
 /** A Chrome that exits this soon after starting handed its window to a copy already running this profile. */
 const HANDOFF_MS = 3000
@@ -85,11 +87,21 @@ export abstract class PageDriver {
   async openPage(url: string): Promise<void> {
     // Portals refuse pages opened too fast: every tab takes its turn per site (pace.ts).
     const error = await paced(url, async () => {
-      const answer = (await this.command('Page.navigate', { url })) as { errorText?: string }
+      const answer = await this.goTo(url)
       return answer.errorText ?? null
     })
     if (error) throw new Error(`the page did not open: ${error}`)
     await this.settle()
+  }
+
+  /** Asks Chrome for a page, for so long: a tab that is stuck never answers. */
+  private async goTo(url: string): Promise<{ errorText?: string }> {
+    const asked = this.command('Page.navigate', { url }) as Promise<{ errorText?: string }>
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const late = new Promise<{ errorText: string }>(resolve => (timer = setTimeout(() => resolve({ errorText: `nothing answered in ${OPEN_MS / 1000} s` }), OPEN_MS)))
+    // Whatever it says after that, nobody is waiting for it.
+    asked.catch(() => undefined)
+    return Promise.race([asked, late]).finally(() => clearTimeout(timer))
   }
 
   /** Waits for the tab to finish loading after a navigation, up to 20 s, then a little longer. */
@@ -229,6 +241,8 @@ export class ChromeController extends PageDriver {
   private attaching: Promise<void> | null = null
   /** The tabs sessions opened for themselves: never the followed tab. */
   private readonly sessionTabs = new Set<string>()
+  /** Tabs, by session, that the app is taking to another page right now. */
+  private readonly leaving = new Set<string>()
   private openingTabs = 0
   private startedAt = 0
   private state: BrowserState = CLOSED
@@ -422,6 +436,8 @@ export class ChromeController extends PageDriver {
     isQuiet = false,
   ): Promise<Record<string, unknown>> {
     if (!this.cdp) throw new Error('Chrome is not connected')
+    const isLeaving = method === 'Page.navigate' && !!sessionId
+    if (isLeaving) this.leaving.add(sessionId)
     try {
       const result = await this.cdp.send(method, params, sessionId)
       if (this.state.error && !isQuiet) this.set({ error: null })
@@ -429,11 +445,18 @@ export class ChromeController extends PageDriver {
     } catch (error) {
       if (!isQuiet) this.fail(error)
       throw error
+    } finally {
+      if (isLeaving) this.leaving.delete(sessionId)
     }
   }
 
   /** Follows one tab: the first page Chrome reports, then another when it closes. */
   private async onEvent(event: CdpEvent): Promise<void> {
+    if (event.method === 'Page.javascriptDialogOpening') {
+      // "Leave site?", as Gmail asks while it saves: the tab stands still until it is answered. The app is the one leaving, so it says yes; anyone else's leaving is theirs to answer.
+      if (event.params.type === 'beforeunload' && event.sessionId && this.leaving.has(event.sessionId)) await this.send('Page.handleJavaScriptDialog', { accept: true }, event.sessionId, true)
+      return
+    }
     if (event.method === 'Target.targetCreated' || event.method === 'Target.targetInfoChanged') {
       const info = event.params.targetInfo as TargetInfo
       if (info.type !== 'page' || this.sessionTabs.has(info.targetId)) return
