@@ -228,6 +228,10 @@ export function registerIpc(deps: IpcDeps): void {
       store.jobs.setStatus(id.parse(jobId), 'applied', { text: 'You finished the application left for you' })
       deps.sendData(['jobs', 'routine'])
     },
+    'routine:finished': jobId => {
+      store.routine.clear(id.parse(jobId))
+      deps.sendData(['jobs', 'routine'])
+    },
     'routine:accounts': () => store.accounts.list(),
     'routine:password': accountId => deps.vault.reveal(id.parse(accountId)),
     'routine:forget': accountId => {

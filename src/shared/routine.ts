@@ -52,7 +52,7 @@ export type RoutineState = {
 }
 
 /** Why the routine left a job for the user. */
-export const LEFT_REASONS = ['captcha', 'no-answer', 'account', 'code', 'identity', 'page', 'unconfirmed', 'failed', 'other'] as const
+export const LEFT_REASONS = ['captcha', 'no-answer', 'account', 'code', 'identity', 'page', 'unconfirmed', 'unfinished', 'failed', 'other'] as const
 export type LeftReason = (typeof LEFT_REASONS)[number]
 
 export const LEFT_REASON_NAMES: Record<LeftReason, string> = {
@@ -63,6 +63,7 @@ export const LEFT_REASON_NAMES: Record<LeftReason, string> = {
   identity: 'Asks for an ID',
   page: "Page can't be read",
   unconfirmed: 'Not confirmed',
+  unfinished: 'Not finished',
   failed: "Didn't finish",
   other: 'Not applied',
 }
@@ -70,9 +71,9 @@ export const LEFT_REASON_NAMES: Record<LeftReason, string> = {
 export type LeftQuestion = { question: string; hint: string }
 
 /** What is left to do on one job, as a session notes it. */
-export type LeftNote = { reason: LeftReason; need: string; questions?: LeftQuestion[] }
+export type LeftNote = { reason: LeftReason; need: string; questions?: LeftQuestion[]; link?: string }
 
-/** A found job the routine could not finish. */
+/** A job with something left to do: one a run could not apply to, or an application an email says is not finished. */
 export type LeftJob = {
   job: JobRow
   runId: number | null
@@ -80,6 +81,8 @@ export type LeftJob = {
   reason: LeftReason
   /** What is left to do, in one line. */
   need: string
+  /** Where to do it, such as the email that asks for it. */
+  link: string | null
   questions: LeftQuestion[]
   /** Every question it was left for has a saved answer now. */
   isAnswered: boolean

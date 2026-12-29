@@ -144,6 +144,20 @@ function LeftActions({ left, onAnswer }: { left: LeftJob; onAnswer: () => void }
       </Button>
     )
   }
+  if (reason === 'unfinished') {
+    return (
+      <>
+        <Button variant="ghost" size="sm" onClick={() => void attempt(() => api.routine.finished(job.id), `${job.company} is finished`)}>
+          Done
+        </Button>
+        {left.link && (
+          <Button variant="outline" size="sm" onClick={() => void attempt(() => api.chrome.openUrl(left.link!))}>
+            Open email
+          </Button>
+        )}
+      </>
+    )
+  }
   if (left.hasTab) {
     return (
       <>

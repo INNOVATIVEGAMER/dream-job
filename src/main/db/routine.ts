@@ -7,9 +7,9 @@ import type { AskCompany, LeftJob, LeftNote, LeftQuestion, LeftReason, SiteAccou
 import { now, questionKey } from './database'
 import { JOB_FROM, JOB_ROW, toRow } from './jobs'
 
-type LeftRow = { runId: number | null; at: string; reason: string; need: string; questions: string; tries: number }
+type LeftRow = { runId: number | null; at: string; reason: string; need: string; questions: string; tries: number; noteLink: string | null }
 
-const LEFT = 'l.run_id AS runId, l.at, l.reason, l.need, l.questions, l.tries'
+const LEFT = 'l.run_id AS runId, l.at, l.reason, l.need, l.questions, l.tries, l.link AS noteLink'
 
 function questionsOf(text: string): LeftQuestion[] {
   try {
@@ -31,29 +31,29 @@ export class RoutineStore {
   leave(jobId: number, note: LeftNote, runId: number | null): void {
     this.db
       .prepare(
-        `INSERT INTO left_jobs (job_id, run_id, at, reason, need, questions) VALUES (?, ?, ?, ?, ?, ?)
+        `INSERT INTO left_jobs (job_id, run_id, at, reason, need, questions, link) VALUES (?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (job_id) DO UPDATE SET run_id = excluded.run_id, at = excluded.at, reason = excluded.reason, need = excluded.need,
-           questions = excluded.questions, tries = left_jobs.tries + 1`,
+           questions = excluded.questions, link = excluded.link, tries = left_jobs.tries + 1`,
       )
-      .run(jobId, runId, now(), note.reason, note.need.trim().slice(0, 300), JSON.stringify((note.questions ?? []).map(one => ({ question: one.question.trim().slice(0, 300), hint: one.hint }))))
+      .run(jobId, runId, now(), note.reason, note.need.trim().slice(0, 300), JSON.stringify((note.questions ?? []).map(one => ({ question: one.question.trim().slice(0, 300), hint: one.hint }))), note.link ?? null)
   }
 
-  /** Forgets what was left on a job: it went out. */
+  /** Forgets what was left on a job: it went out, or the user did the rest. */
   clear(jobId: number): void {
     this.db.prepare('DELETE FROM left_jobs WHERE job_id = ?').run(jobId)
   }
 
-  /** The found jobs left for the user: every one still open, or those one routine left. Newest first. */
+  /** The jobs left for the user: found ones not applied to, and applications still to be finished; every one, or those one routine left. Newest first. */
   left(routineId: number | null = null): Omit<LeftJob, 'hasTab'>[] {
     const answered = this.db.prepare('SELECT 1 FROM answers WHERE question_key = ?')
     return this.db
       .prepare(
         `SELECT ${JOB_ROW}, ${LEFT} FROM left_jobs l JOIN (${JOB_FROM}) ON j.id = l.job_id
-         WHERE j.status = 'found' ${routineId === null ? '' : 'AND l.run_id IN (SELECT id FROM runs WHERE parent_id = ? OR id = ?)'} ORDER BY l.at DESC, j.id DESC`,
+         WHERE (j.status = 'found' OR (l.reason = 'unfinished' AND j.status IN (${ACTIVE_STATUSES.map(one => `'${one}'`).join(', ')}))) ${routineId === null ? '' : 'AND l.run_id IN (SELECT id FROM runs WHERE parent_id = ? OR id = ?)'} ORDER BY l.at DESC, j.id DESC`,
       )
       .all(...(routineId === null ? [] : [routineId, routineId]))
       .map(raw => {
-        const { runId, at, reason, need, questions: asked, tries, ...job } = raw as unknown as LeftRow & JobRow
+        const { runId, at, reason, need, questions: asked, tries, noteLink, ...job } = raw as unknown as LeftRow & JobRow
         const questions = questionsOf(asked)
         return {
           job: toRow(job),
@@ -61,6 +61,7 @@ export class RoutineStore {
           at,
           reason: (LEFT_REASONS as readonly string[]).includes(reason) ? (reason as LeftReason) : 'other',
           need,
+          link: noteLink,
           questions,
           isAnswered: questions.length > 0 && questions.every(one => !!answered.get(questionKey(one.question))),
           tries: Number(tries),

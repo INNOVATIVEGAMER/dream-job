@@ -103,9 +103,9 @@ export type Listed = Row & { number: number; key: string }
  * opened, and the address Gmail was loaded at, so later views stay in the
  * same page instead of reloading Gmail.
  */
-export type EmailRun = { listed: Map<number, Listed>; opened: Set<string>; skipped: number; base: string }
+export type EmailRun = { listed: Map<number, Listed>; opened: Set<string>; skipped: number; base: string; unfinished: Set<number> }
 
-export const newEmailRun = (): EmailRun => ({ listed: new Map(), opened: new Set(), skipped: 0, base: BASE })
+export const newEmailRun = (): EmailRun => ({ listed: new Map(), opened: new Set(), skipped: 0, base: BASE, unfinished: new Set() })
 
 /** Where a change came from, for the result screen and the job's notes. */
 export const refOf = (email: Listed): EmailRef => ({

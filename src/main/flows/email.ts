@@ -2,6 +2,7 @@ import { z } from 'zod'
 
 import type { FundedMessageRow } from '../../shared/funded'
 import { GMAIL_PLAYBOOK } from '../../shared/playbooks'
+import { ACTIVE_STATUSES } from '../../shared/types'
 import type { Person, Status } from '../../shared/types'
 import { browserTools, guarded, refuse, REFUSE, say } from '../browser/tools'
 import type { Store } from '../db/store'
@@ -82,6 +83,7 @@ function system(store: Store, count: number): string {
     'What to record:',
     '- A company declined the application: move_job to rejected, with the sentence that says so in the note. A rejection closes the job.',
     '- Anyone at the company wants to talk: a recruiter asking for times, a call, a screen, an assessment or take-home, or any later round: interview. An offer: offer.',
+    "- The company, its hiring site or the recruiter says an application is not complete until the user does one more thing there, such as finishing it on another site, filling in a profile or confirming an address: unfinished_application, for each job it is about. An assessment or a call they invite the user to is not this: that is interview.",
     '- Confirmation that an application arrived changes nothing, unless the job is still found: then applied.',
     '- Details for a job already at the right status (a new interview time, who the interviewer is): note_job.',
     '- A note says who wrote, what they said, and any date and time, in a line or two. Never a whole email.',
@@ -109,7 +111,8 @@ function openedEmail(run: EmailRun, number: number): Listed | string {
 function recordTools(ctx: RunContext, run: EmailRun): AnyTool[] {
   const { store } = ctx
   const emailNumber = z.number().int().positive().describe('The email\'s number from gmail_list_emails')
-  const noteText = z.string().min(3).max(600).describe('Who wrote, what they said, any date and time: a line or two')
+  // Long enough that a stand-in word, put there to fill the field, is no note.
+  const noteText = z.string().min(15).max(600).describe('Who wrote, what they said, any date and time: a line or two')
 
   /** The email's row, matched to what it is about: every change it causes names it. */
   const matched = (email: Listed, about: { companyId: number | null; jobId?: number; personId?: number }): number =>
@@ -263,6 +266,35 @@ function recordTools(ctx: RunContext, run: EmailRun): AnyTool[] {
         }),
     ),
     defineTool(
+      'unfinished_application',
+      'Record that an application the user sent is not complete until they do one more thing, as an email you read says. It is listed as left for them, with a way to the email; its status stays.',
+      {
+        email: emailNumber,
+        job_id: z.number().int().positive(),
+        need: z.string().min(15).max(280).describe('What is left to do and where, and by when if it says, in one line to the user: "Finish the application on micro1\'s site, from the link in the email"'),
+      },
+      ({ email: number, job_id, need }) =>
+        guarded(async () => {
+          const email = openedEmail(run, number)
+          if (typeof email === 'string') return refuse(email)
+          const job = store.jobs.row(job_id)
+          if (!job) return refuse(`There is no job ${job_id}.`)
+          if (!ACTIVE_STATUSES.includes(job.status)) return refuse(`${job.company} is at ${job.status}: there is no application to finish.`)
+          const ref = refOf(email)
+          store.transaction(() => {
+            const emailId = matched(email, { companyId: job.companyId, jobId: job.id })
+            store.routine.leave(job.id, { reason: 'unfinished', need, link: ref.link }, ctx.runId)
+            store.activity.add({ kind: 'note', jobId: job.id, text: `Not finished: ${need}`, runId: ctx.runId, emailId })
+            store.jobs.appendNote(job.id, `From the email "${ref.subject}" (${ref.from}, ${ref.date}): not finished. ${need}\nEmail: ${ref.link}`)
+          })
+          run.unfinished.add(job.id)
+          ctx.count('unfinished')
+          ctx.changed('jobs', 'email', 'routine')
+          ctx.log('step', `${job.company}: left for you, the application is not finished`)
+          return say(`Left for the user: ${job.company}, ${job.role}.`)
+        }),
+    ),
+    defineTool(
       'update_person',
       'Mark someone connected because an email you read says they accepted the user\'s invitation. Find them by name; when several match, the tool lists them and you call again with person_id.',
       {
@@ -352,6 +384,7 @@ export function emailSpec(store: Store, count: number): FlowSpec<z.infer<typeof 
         `${run.listed.size + run.skipped} emails, ${run.opened.size} about jobs you track`,
         `${moved} ${moved === 1 ? 'job' : 'jobs'} moved on`,
         people ? `${people} ${people === 1 ? 'person' : 'people'} connected` : '',
+        run.unfinished.size ? `${run.unfinished.size} ${run.unfinished.size === 1 ? 'application' : 'applications'} for you to finish` : '',
       ].filter(Boolean)
       return `${parts.join(', ')}. ${answer.summary}`
     },

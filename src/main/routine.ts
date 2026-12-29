@@ -253,7 +253,8 @@ export class Routine {
       if (!store.settings.email().enabled) return { result: 'Gmail is turned off in Settings', run: null }
       const run = await this.run('email', () => flows.email({ count: EMAILS }, how))
       const moved = store.activity.forEmailRun(run.id).filter(row => row.kind === 'status' && row.fromState !== row.toState).length
-      return { result: moved ? `${plural(moved, 'job')} moved on` : 'No job moved on', run }
+      const unfinished = run.lanes.reduce((sum, lane) => sum + (lane.counts['unfinished'] ?? 0), 0)
+      return { result: `${moved ? `${plural(moved, 'job')} moved on` : 'No job moved on'}${unfinished ? `. ${plural(unfinished, 'application')} for you to finish` : ''}`, run }
     },
 
     accepted: async how => {

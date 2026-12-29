@@ -100,6 +100,7 @@ const api: JobAppApi = {
     left: call('routine:left'),
     showTab: call('routine:showTab'),
     applied: call('routine:applied'),
+    finished: call('routine:finished'),
     accounts: call('routine:accounts'),
     password: call('routine:password'),
     forget: call('routine:forget'),

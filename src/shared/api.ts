@@ -204,6 +204,8 @@ export type JobAppApi = {
     showTab: (jobId: number) => Promise<void>
     /** You finished an application the routine left: the job is applied. */
     applied: (jobId: number) => Promise<void>
+    /** You finished what an email asked for on an application: it leaves the list. */
+    finished: (jobId: number) => Promise<void>
     /** The accounts the app made on careers sites. */
     accounts: () => Promise<SiteAccount[]>
     /** The password of one of them. */
@@ -327,6 +329,7 @@ export const CHANNELS = [
   'routine:left',
   'routine:showTab',
   'routine:applied',
+  'routine:finished',
   'routine:accounts',
   'routine:password',
   'routine:forget',
