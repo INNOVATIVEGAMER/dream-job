@@ -637,22 +637,45 @@ export const passwordFieldScript = (ref: number): string => `(() => {
 })()`
 
 /**
+ * The boxes a code goes in from field `ref` on: one-character boxes, or a row
+ * of small fields all alike, which some sites draw without saying each holds
+ * one character. A field on its own is one box.
+ */
+const CODE_BOXES = (ref: number): string => `
+  const first = document.querySelector('[data-jobapp-ref="${ref}"]');
+  const isText = one => !['checkbox', 'radio', 'hidden', 'submit', 'button', 'file'].includes(one.type);
+  const boxesFrom = first => {
+    const all = [...(first.form || document).querySelectorAll('input')];
+    const rest = all.slice(all.indexOf(first)).filter(isText);
+    if (first.maxLength === 1) return rest.filter(one => one.maxLength === 1);
+    const size = first.getBoundingClientRect();
+    const isAlike = one => { const box = one.getBoundingClientRect(); return Math.abs(box.top - size.top) < 6 && Math.abs(box.width - size.width) < 6; };
+    const end = rest.findIndex(one => !isAlike(one));
+    const row = end < 0 ? rest : rest.slice(0, end);
+    return size.width <= 120 && row.length >= 4 ? row : [first];
+  };`
+
+/**
  * Readies a code field for the app's own typing: field `ref`, or the box
  * `index` places after it when the code goes in one-character boxes. Says how
  * many boxes there are.
  */
 export const codeFieldScript = (ref: number, index: number): string => `(() => {
-  const first = document.querySelector('[data-jobapp-ref="${ref}"]');
+  ${CODE_BOXES(ref)}
   if (!first || first.tagName !== 'INPUT') return { error: 'Element ${ref} is not a field for a code. Read the page again.' };
-  const isBox = one => one.tagName === 'INPUT' && one.maxLength === 1 && !['checkbox', 'radio', 'hidden', 'submit', 'button'].includes(one.type);
-  const all = [...(first.form || document).querySelectorAll('input')];
-  const boxes = isBox(first) ? all.slice(all.indexOf(first)).filter(isBox) : [first];
+  const boxes = boxesFrom(first);
   const el = boxes[${index}];
   if (!el) return { error: 'The code is longer than the page has boxes for.' };
   el.scrollIntoView({ behavior: 'instant', block: 'center' });
   el.focus();
   el.select();
   return { boxes: boxes.length };
+})()`
+
+/** How many characters of a code the page kept, in all the boxes from field `ref` on. */
+export const codeHeldScript = (ref: number): string => `(() => {
+  ${CODE_BOXES(ref)}
+  return first ? boxesFrom(first).map(one => one.value.trim()).join('').length : 0;
 })()`
 
 /**

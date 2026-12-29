@@ -6,7 +6,7 @@ import type { AnyTool, Helpers, RunContext } from '../runs/engine'
 import { defineTool } from '../runs/engine'
 import { emailLink, gmailSearch, LIST_SCRIPT, READ_LINKS_SCRIPT, READ_SCRIPT } from '../portals/gmail'
 import type { PageDriver } from './chrome'
-import { accountFormScript, codeFieldScript, googleStepScript, passwordFieldScript, pointScript } from './page-scripts'
+import { accountFormScript, codeFieldScript, codeHeldScript, googleStepScript, passwordFieldScript, pointScript } from './page-scripts'
 import { guarded, portalOf, refuse, say } from './tools'
 
 const sleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms))
@@ -28,6 +28,25 @@ async function siteOf(chrome: PageDriver): Promise<{ host: string } | { why: str
   if (parsed.protocol !== 'https:') return { why: 'This page is not secure (https), so no account is made here.' }
   if (portalOf(url) || OWN_ACCOUNTS.test(parsed.hostname)) return { why: "This account is the user's own: the app never signs in to it. Call hand_to_user with what \"sign-in\"." }
   return { host: parsed.hostname }
+}
+
+/**
+ * Types a code into field `ref`, or a character to a box when it goes in
+ * boxes, and checks the page kept all of it. Answers what is wrong, or null.
+ */
+export async function typeCode(page: Pick<PageDriver, 'evaluate' | 'insertText'>, ref: number, code: string, pauseMs = 300): Promise<string | null> {
+  const field = await page.evaluate<{ boxes?: number; error?: string }>(codeFieldScript(ref, 0))
+  if (field.error) return field.error
+  if ((field.boxes ?? 1) > 1) {
+    for (const [i, letter] of [...code].entries()) {
+      const box = await page.evaluate<{ error?: string }>(codeFieldScript(ref, i))
+      if (box.error) return box.error
+      await page.insertText(letter)
+    }
+  } else await page.insertText(code)
+  await sleep(pauseMs)
+  const held = await page.evaluate<number>(codeHeldScript(ref))
+  return held >= code.length ? null : `The page kept ${held} of the code's ${code.length} characters.`
 }
 
 /** More than who the user is: a Google sign-in that asks for any of this is not granted. */
@@ -216,15 +235,11 @@ export function accountTools(ctx: RunContext, helpers: Helpers, job: Job): AnyTo
           if (ref !== undefined) {
             const code = codeIn(found.text)
             if (!code) return refuse('The email holds no code the app could read. Call hand_to_user with what "code".')
-            const field = await ctx.chrome.evaluate<{ boxes?: number; error?: string }>(codeFieldScript(ref, 0))
-            if (field.error) return refuse(field.error)
-            if ((field.boxes ?? 1) > 1) {
-              for (const [i, letter] of [...code].entries()) {
-                const box = await ctx.chrome.evaluate<{ error?: string }>(codeFieldScript(ref, i))
-                if (box.error) return refuse(box.error)
-                await ctx.chrome.insertText(letter)
-              }
-            } else await ctx.chrome.insertText(code)
+            const problem = await typeCode(ctx.chrome, ref, code)
+            if (problem) {
+              ctx.log('warn', problem)
+              return refuse(`${problem} Read the page again and give the first box, or call hand_to_user with what "code".`)
+            }
             ctx.log('good', `Typed the code ${site.host} emailed`)
             return say('Typed the code. Press the button that goes on: account_submit, or submit_form if this is the application itself.')
           }
