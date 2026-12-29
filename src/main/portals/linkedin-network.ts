@@ -343,9 +343,10 @@ const linesOf = (text: string): string[] =>
     .map(line => line.replace(/\s+/g, ' ').trim())
     .filter(Boolean)
 
+/** Takes back what was put in a box and did not go: the words, and the resume with them. */
 async function clearBox(ctx: RunContext): Promise<void> {
   await ctx.chrome
-    .evaluate(`(() => { const { ed } = ${BOX}; if (!ed) return; ed.focus(); document.execCommand('selectAll'); document.execCommand('delete'); })()`, true)
+    .evaluate(`(() => { const { ed, box } = ${BOX}; if (!ed) return; if (box) for (const one of box.querySelectorAll('button[class*="remove-attachment"]')) one.click(); ed.focus(); document.execCommand('selectAll'); document.execCommand('delete'); })()`, true)
     .catch(() => undefined)
 }
 
@@ -409,6 +410,9 @@ async function connectionsAt(ctx: RunContext, companyId: string): Promise<{ peop
   return { people, signedOut: false }
 }
 
+/** The longest a resume may take to upload before a message goes. */
+const SEND_MS = 45_000
+
 /**
  * Types a message to a 1st-degree connection word for word, attaches the
  * resume when one is given, and sends it. Answers null once LinkedIn shows
@@ -463,13 +467,15 @@ export async function sendLinkedInMessage(ctx: RunContext, person: { name: strin
       await clearBox(ctx)
       return 'The resume did not attach, so nothing was sent. Skipped.'
     }
-    await sleep(1500)
-    box = await ctx.chrome.evaluate<Box>(BOX_SCRIPT)
+    await sleep(800)
   }
-  if (!box.send) {
+  // The preview shows before the resume is up, and Send stays off until it is.
+  if (!(await waitFor(ctx, `(${BOX_SCRIPT}).send`, SEND_MS))) {
     await clearBox(ctx)
-    return 'Send was not ready, so nothing was sent. Skipped.'
+    return resume ? 'The resume did not finish uploading, so nothing was sent. Skipped.' : 'Send was not ready, so nothing was sent. Skipped.'
   }
+  box = await ctx.chrome.evaluate<Box>(BOX_SCRIPT)
+  if (!box.send) return 'Send was not ready, so nothing was sent. Skipped.'
   await ctx.chrome.allowSubmit()
   await clickPoint(ctx, box.send)
   // Sent once the box is empty and the conversation shows the message: its longest plain line, which no other text shares.
