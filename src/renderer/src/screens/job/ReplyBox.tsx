@@ -1,11 +1,11 @@
 import { useState } from 'react'
 import type { JSX } from 'react'
 
-import { PaperPlaneTiltIcon } from '@phosphor-icons/react'
+import { ArrowSquareOutIcon, PaperPlaneTiltIcon } from '@phosphor-icons/react'
 
 import { FOLLOW_UP_DAYS, MOST_FOLLOW_UPS } from '../../../../shared/following'
 import { firstName } from '../../../../shared/referral'
-import { blanksIn } from '../../../../shared/types'
+import { blanksIn, threadLink } from '../../../../shared/types'
 import type { ChatMessage, Conversation, Reply } from '../../../../shared/types'
 import { api } from '../../lib/api'
 import { initials, when } from '../../lib/format'
@@ -69,20 +69,27 @@ export function ReplyBox({ reply, conversation }: { reply: Reply; conversation: 
           onBlur={() => text !== reply.draft && void attempt(() => api.replies.save(reply.id, text))}
         />
       </div>
-      <div className="nx:flex nx:items-center nx:gap-2">
-        <span className="nx:flex-1 nx:min-w-0 nx:typography-body-small nx:text-muted-foreground">{foot}</span>
-        {isFollowUp ? (
-          <Button variant="ghost" size="sm" disabled={isSending} onClick={() => void attempt(() => api.replies.wait(reply.id), `It comes back in ${FOLLOW_UP_DAYS} days`)}>
-            Wait {FOLLOW_UP_DAYS} more days
+      <div className="nx:flex nx:flex-wrap nx:items-center nx:gap-2">
+        <span className="nx:grow nx:basis-[200px] nx:typography-body-small nx:text-muted-foreground">{foot}</span>
+        <div className="nx:flex nx:flex-wrap nx:items-center nx:justify-end nx:gap-2 nx:ml-auto">
+          {conversation && (
+            <Button variant="ghost" size="sm" disabled={isSending} endIcon={<ArrowSquareOutIcon />} aria-label={`Open the conversation with ${reply.name} on LinkedIn`} onClick={() => void attempt(() => api.chrome.openUrl(threadLink(conversation.thread)))}>
+              LinkedIn
+            </Button>
+          )}
+          {isFollowUp ? (
+            <Button variant="ghost" size="sm" disabled={isSending} onClick={() => void attempt(() => api.replies.wait(reply.id), `It comes back in ${FOLLOW_UP_DAYS} days`)}>
+              Wait {FOLLOW_UP_DAYS} more days
+            </Button>
+          ) : (
+            <Button variant="ghost" size="sm" disabled={isSending} onClick={() => void attempt(() => api.replies.dismiss(reply.id))}>
+              Dismiss
+            </Button>
+          )}
+          <Button size="sm" startIcon={isSending ? <Spinner /> : <PaperPlaneTiltIcon />} disabled={isSending || !text.trim() || blanks.length > 0} onClick={() => void send()}>
+            {isSending ? 'Sending' : 'Send'}
           </Button>
-        ) : (
-          <Button variant="ghost" size="sm" disabled={isSending} onClick={() => void attempt(() => api.replies.dismiss(reply.id))}>
-            Dismiss
-          </Button>
-        )}
-        <Button size="sm" startIcon={isSending ? <Spinner /> : <PaperPlaneTiltIcon />} disabled={isSending || !text.trim() || blanks.length > 0} onClick={() => void send()}>
-          {isSending ? 'Sending' : 'Send'}
-        </Button>
+        </div>
       </div>
     </div>
   )
