@@ -687,16 +687,64 @@ export const accountFormScript = (ref: number): string => String.raw`(() => {
   const el = document.querySelector('[data-jobapp-ref="${ref}"]');
   if (!el) return { error: 'No element ${ref} on this page now. Read the page again.' };
   const words = (el.innerText || el.value || el.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
-  if (!/\b(sign ?in|log ?in|sign ?up|register|create|continue|next|verify|verification|confirm|activate|submit|send|resend)\b/i.test(words)) return { error: 'Element ${ref} ("' + words.slice(0, 40) + '") does not sign in or up.' };
   const isShown = one => { const b = one.getBoundingClientRect(); return b.width > 0 && b.height > 0 && getComputedStyle(one).visibility !== 'hidden'; };
   const around = el.form || el.closest('form, [role="dialog"], [aria-modal="true"]') || document.querySelector('main, [role="main"]') || document.body;
   const fields = [...around.querySelectorAll('input, select, textarea')].filter(one => one.type === 'file' || (isShown(one) && !['hidden', 'submit', 'button', 'checkbox', 'radio'].includes(one.type)));
   const about = one => [one.type, one.name, one.id, one.autocomplete, one.placeholder, one.getAttribute('aria-label')].join(' ');
   const isAccount = fields.some(one => one.type === 'password' || one.hasAttribute('data-jobapp-secret') || one.type === 'email' || /e-?mail|user.?name|one-time-code|otp|verif|\bcode\b/i.test(about(one)) || one.maxLength === 1);
+  const hasPassword = fields.some(one => one.type === 'password' || one.hasAttribute('data-jobapp-secret'));
+  const does = hasPassword ? /\b(sign ?in|log ?in|sign ?up|register|create|continue|next|verify|verification|confirm|activate|submit|send|resend|reset|change|save|set|update)\b/i : /\b(sign ?in|log ?in|sign ?up|register|create|continue|next|verify|verification|confirm|activate|submit|send|resend|reset)\b/i;
+  if (!does.test(words)) return { error: 'Element ${ref} ("' + words.slice(0, 40) + '") does not sign in or up.' };
   if (fields.some(one => one.type === 'file' || one.tagName === 'TEXTAREA') || fields.length > 12 || !isAccount) return { error: 'That button is not on a form for an account. An application is sent with submit_form.' };
+  const headings = [...(around.closest('main, [role="main"], [role="dialog"]') || document).querySelectorAll('h1, h2, h3, h4, legend, [role="heading"]')].filter(isShown).map(one => one.innerText).join(' ');
+  if (!hasPassword && /\b(forgot|reset|recover)/i.test(words + ' ' + headings)) return { error: 'That asks the site to email a new password: use reset_password for it.' };
   el.scrollIntoView({ behavior: 'instant', block: 'center', inline: 'center' });
   const box = el.getBoundingClientRect();
   return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+})()`
+
+/**
+ * The button `ref` that asks a site to email a new password, as a point to
+ * press. Only on a form that asks for an email and nothing else, with the
+ * user's own typed in.
+ */
+export const resetFormScript = (ref: number, email: string): string => String.raw`(() => {
+  const el = document.querySelector('[data-jobapp-ref="${ref}"]');
+  if (!el) return { error: 'No element ${ref} on this page now. Read the page again.' };
+  const words = (el.innerText || el.value || el.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
+  if (!/\b(reset|recover|send|submit|continue|next|request|email|forgot)\b/i.test(words)) return { error: 'Element ${ref} ("' + words.slice(0, 40) + '") does not ask for a new password.' };
+  const isShown = one => { const b = one.getBoundingClientRect(); return b.width > 0 && b.height > 0 && getComputedStyle(one).visibility !== 'hidden'; };
+  const around = el.form || el.closest('form, [role="dialog"], [aria-modal="true"]') || document.querySelector('main, [role="main"]') || document.body;
+  const fields = [...around.querySelectorAll('input, select, textarea')].filter(one => one.type === 'file' || (isShown(one) && !['hidden', 'submit', 'button', 'checkbox', 'radio'].includes(one.type)));
+  const place = (around.closest('main, [role="main"], [role="dialog"]') || document.body).innerText + ' ' + location.href + ' ' + document.title;
+  if (fields.some(one => one.type === 'password' || one.type === 'file' || one.tagName === 'TEXTAREA') || fields.length > 3 || !/forgot|reset|recover/i.test(words + ' ' + place)) return { error: 'This is not the site\'s "forgot password" page. Click its "Forgot password" link first, then read the page again.' };
+  if (!fields.some(one => (one.value || '').trim().toLowerCase() === ${JSON.stringify(email.toLowerCase())})) return { error: 'Type ' + ${JSON.stringify(email)} + ' in the email field first.' };
+  el.scrollIntoView({ behavior: 'instant', block: 'center', inline: 'center' });
+  const box = el.getBoundingClientRect();
+  return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+})()`
+
+/** What a page shows once a password was sent: whether it still asks for one, what it says is wrong, and whether it waits for an email. */
+export type LoginPage = { isReady: boolean; asks: boolean; error: string; isTaken: boolean; waitsForMail: boolean; hasCaptcha: boolean; offersSignIn: boolean }
+
+export const loginPageScript = String.raw`(() => {
+  const isShown = one => { const b = one.getBoundingClientRect(); return b.width > 0 && b.height > 0 && getComputedStyle(one).visibility !== 'hidden'; };
+  const text = (document.body?.innerText || '').replace(/[ \t]+/g, ' ');
+  const lines = text.split('\n').map(line => line.trim()).filter(Boolean);
+  const wrong = /\b(wrong|incorrect|invalid|not recogni[sz]ed|(does|do|did)(n'?t| not) match|not found)\b/i;
+  const of = /\b(password|credentials|e-?mail( address)?|user ?name|log ?in|sign ?in|details)\b/i;
+  const taken = /\b(account|e-?mail( address)?|user ?name)\b.{0,60}\balready\b.{0,20}\b(exists?|registered|in use|taken|used)\b|\balready (exists|registered|in use|taken)\b(?!\s*\?)/i;
+  const locked = /\baccount\b.{0,40}\block(ed)?\b|\b(couldn'?t|could not|unable to) (sign|log) (you )?in\b/i;
+  const error = lines.find(line => line.length < 300 && ((wrong.test(line) && of.test(line)) || taken.test(line) || locked.test(line))) || '';
+  return {
+    isReady: document.readyState === 'complete' && text.trim().length > 20,
+    asks: [...document.querySelectorAll('input[type="password"], input[data-jobapp-secret]')].some(isShown),
+    error: error.slice(0, 200),
+    isTaken: taken.test(error),
+    waitsForMail: /\b(verify|confirm|activate)\b.{0,50}\b(e-?mail|account)\b|\b(sent|emailed)\b.{0,60}\b(e-?mail|link|code|you)\b|\bcheck your (e-?mail|inbox)\b/i.test(text.slice(0, 5000)),
+    hasCaptcha: [...document.querySelectorAll('iframe[src*="captcha"], iframe[src*="challenges.cloudflare"], iframe[src*="arkoselabs"]')].some(one => { const b = one.getBoundingClientRect(); return b.width > 100 && b.height > 70 && getComputedStyle(one).visibility !== 'hidden'; }),
+    offersSignIn: [...document.querySelectorAll('a, button, [role="button"]')].some(one => isShown(one) && /^(sign|log) ?in$/i.test((one.innerText || '').trim())),
+  };
 })()`
 
 /** Where Google's sign-in stands, and what to press next: the user's account, or the button that agrees. */

@@ -13,6 +13,7 @@ import { Badge, Button } from '../../ui/nx'
 const HOW: Record<LoginKind, { title: string; icon: ReactNode }> = {
   password: { title: 'Account the app made', icon: <KeyIcon size={16} /> },
   google: { title: 'Signed in with Google', icon: <GoogleLogoIcon size={16} /> },
+  reset: { title: 'Your account, with a new password from the app', icon: <KeyIcon size={16} /> },
   own: { title: 'Your own account', icon: <UserCircleIcon size={16} /> },
   none: { title: 'No sign-in needed', icon: <EnvelopeIcon size={16} /> },
 }
@@ -45,7 +46,7 @@ function Line({ label, value, children }: { label: string; value: ReactNode; chi
   )
 }
 
-/** The password of an account the app made: dots until you ask for it. */
+/** The password of an account the app made, or reset: dots until you ask for it. */
 function Password({ accountId }: { accountId: number }): JSX.Element {
   const [shown, setShown] = useState<string | null>(null)
   const toggle = async (): Promise<void> => setShown(shown === null ? ((await attempt(() => api.routine.password(accountId))) ?? null) : null)

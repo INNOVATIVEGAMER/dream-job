@@ -644,23 +644,23 @@ function ModelRow(): JSX.Element {
   )
 }
 
-/** The accounts the daily routine made on careers sites, each with its password to copy. */
+/** The accounts the app signs in to on careers sites, each with its password to copy. */
 function MadeAccounts(): JSX.Element | null {
   const accounts = useData(() => api.routine.accounts(), [], ['sites'])
   if (!accounts.data?.length) return null
   const copy = async (id: number): Promise<void> => navigator.clipboard.writeText(await api.routine.password(id))
   return (
     <section className="nx:flex nx:flex-col nx:gap-2">
-      <span className="nx:typography-label-caps nx:text-muted-foreground">Accounts the routine made</span>
-      <ListBox label="Accounts the routine made">
+      <span className="nx:typography-label-caps nx:text-muted-foreground">Accounts on careers sites</span>
+      <ListBox label="Accounts on careers sites">
         {accounts.data.map(account => (
           <ListRow
             key={account.id}
             title={account.host}
-            detail={`${account.email}${account.how === 'google' ? ', with Google' : ''}`}
+            detail={`${account.email}${account.how === 'google' ? ', with Google' : account.how === 'reset' ? ', password reset by the app' : ''}`}
             actions={
               <>
-                {account.how === 'password' && (
+                {account.how !== 'google' && (
                   <Button variant="outline" size="sm" onClick={() => void attempt(() => copy(account.id), 'Password copied')}>
                     Copy password
                   </Button>

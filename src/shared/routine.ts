@@ -99,8 +99,8 @@ export type ReadReply = { conversation: Conversation; job: JobRow | null; isAske
 /** `tried` is every job its apply step took on, `applied` those that went out, `replies` the conversations it read. */
 export type RoutineDetail = { routine: RoutineState; tried: JobRow[]; applied: JobRow[]; left: LeftJob[]; replies: ReadReply[] }
 
-/** An account the app made, or signed in to with Google, on a company's careers site. */
-export type SiteAccount = { id: number; host: string; email: string; how: 'password' | 'google'; made: string; used: string }
+/** An account the app made on a company's careers site, signed in to with Google, or was the user's and got a new password from the app. */
+export type SiteAccount = { id: number; host: string; email: string; how: 'password' | 'google' | 'reset'; made: string; used: string }
 
 /* ------------------------------------------------------------------ */
 /* When it runs                                                        */

@@ -921,9 +921,10 @@ export type Application = {
 
 /**
  * How an application got into the site it went to: an account the app made,
- * the user's Google account, an account of their own, or none at all.
+ * the user's Google account, an account they had there whose password the app
+ * reset, one they signed in to themselves, or none at all.
  */
-export const LOGIN_KINDS = ['password', 'google', 'own', 'none'] as const
+export const LOGIN_KINDS = ['password', 'google', 'reset', 'own', 'none'] as const
 export type LoginKind = (typeof LOGIN_KINDS)[number]
 
 /** One site's sign-in for one job, as a run did it. */

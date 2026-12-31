@@ -611,6 +611,22 @@ const MIGRATIONS: Migration[] = [
 
   // A PDF the user picked to go with an answer, in place of the resume.
   db => addColumns(db, 'replies', { file: 'TEXT' }),
+
+  // Whether a careers site took the app's password. Sites whose sign-in was left for the user never did: their history said
+  // an account was made there, and the next run may try them again, since it can now reset the password.
+  db => {
+    addColumns(db, 'accounts', { state: "TEXT NOT NULL DEFAULT 'new'" })
+    db.exec(`
+      UPDATE accounts SET state = 'works';
+      UPDATE accounts SET state = 'refused' WHERE how = 'password' AND host IN (
+        SELECT g.host FROM job_logins g JOIN left_jobs l ON l.job_id = g.job_id AND l.run_id = g.run_id WHERE l.reason = 'account');
+      DELETE FROM activity WHERE kind = 'login' AND text IN (SELECT 'Made an account on ' || host FROM accounts WHERE state = 'refused');
+      UPDATE job_logins SET how = 'own', failed = 1 WHERE host IN (SELECT host FROM accounts WHERE state = 'refused')
+        AND EXISTS (SELECT 1 FROM left_jobs l WHERE l.job_id = job_logins.job_id AND l.run_id = job_logins.run_id AND l.reason = 'account');
+      DELETE FROM left_jobs WHERE reason = 'account' AND EXISTS (
+        SELECT 1 FROM job_logins g JOIN accounts a ON a.host = g.host AND a.state = 'refused' WHERE g.job_id = left_jobs.job_id AND g.run_id = left_jobs.run_id);
+    `)
+  },
 ]
 
 type StepRow = { id: number; at: string; kind: string; text: string }

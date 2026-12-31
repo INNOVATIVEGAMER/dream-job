@@ -183,34 +183,49 @@ export class RoutineStore {
   }
 }
 
-type AccountRow = SiteAccount & { secret: string | null }
+/** Whether a site took the app's password: not known yet, it did, or it did not. */
+export type AccountState = 'new' | 'works' | 'refused'
+type AccountRow = SiteAccount & { secret: string | null; state: AccountState }
 
 /** The accounts the app made on companies' careers sites. A password is kept only locked, with a key the keychain holds. */
 export class Accounts {
   constructor(private readonly db: DatabaseSync) {}
 
+  /** Those that let the app in, or may: a password a site refused is nothing to show. */
   list(): SiteAccount[] {
-    return this.db.prepare('SELECT id, host, email, how, made, used FROM accounts ORDER BY used DESC, id DESC').all().map(row => ({ ...row }) as SiteAccount)
+    return this.db.prepare("SELECT id, host, email, how, made, used FROM accounts WHERE state <> 'refused' ORDER BY used DESC, id DESC").all().map(row => ({ ...row }) as SiteAccount)
   }
 
   byHost(host: string): AccountRow | null {
-    const row = this.db.prepare('SELECT id, host, email, how, made, used, secret FROM accounts WHERE host = ?').get(host)
+    const row = this.db.prepare('SELECT id, host, email, how, made, used, secret, state FROM accounts WHERE host = ?').get(host)
     return row ? ({ ...row } as AccountRow) : null
   }
 
   get(id: number): AccountRow | null {
-    const row = this.db.prepare('SELECT id, host, email, how, made, used, secret FROM accounts WHERE id = ?').get(id)
+    const row = this.db.prepare('SELECT id, host, email, how, made, used, secret, state FROM accounts WHERE id = ?').get(id)
     return row ? ({ ...row } as AccountRow) : null
   }
 
+  /** Keeps an account. A new password is not known to work until the site takes it; one the site refused is not kept beside a Google sign-in. */
   save(entry: { host: string; email: string; how: SiteAccount['how']; secret: string | null }): void {
     const at = now()
     this.db
       .prepare(
-        `INSERT INTO accounts (host, email, how, secret, made, used) VALUES (?, ?, ?, ?, ?, ?)
-         ON CONFLICT (host) DO UPDATE SET email = excluded.email, how = excluded.how, secret = COALESCE(excluded.secret, accounts.secret), used = excluded.used`,
+        `INSERT INTO accounts (host, email, how, secret, made, used, state) VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (host) DO UPDATE SET email = excluded.email, how = excluded.how, used = excluded.used, state = excluded.state,
+           secret = COALESCE(excluded.secret, CASE WHEN accounts.state = 'refused' THEN NULL ELSE accounts.secret END)`,
       )
-      .run(entry.host, entry.email, entry.how, entry.secret, at, at)
+      .run(entry.host, entry.email, entry.how, entry.secret, at, at, entry.secret ? 'new' : 'works')
+  }
+
+  /** The site let the app in with it. */
+  works(host: string): void {
+    this.db.prepare("UPDATE accounts SET state = 'works' WHERE host = ?").run(host)
+  }
+
+  /** The site did not take the app's password: it is not used or shown again. `isUntried`: only one that never worked. */
+  refuse(host: string, isUntried = false): void {
+    this.db.prepare(`UPDATE accounts SET state = 'refused' WHERE host = ? AND secret IS NOT NULL ${isUntried ? "AND state = 'new'" : ''}`).run(host)
   }
 
   touch(host: string): void {

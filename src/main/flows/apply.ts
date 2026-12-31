@@ -103,7 +103,8 @@ const SETTLED_RULES = [
 
 /** The steps the app does itself, and those that are the user's: left for them, or handed to them while they wait. */
 const stepRules = (isAlone: boolean): string[] => [
-  '- Needs an account on the company\'s site: google_sign_in when it offers Google, else sign up with account_password and account_submit, and email_code for the code or link it emails. If the user already has an account there with a password of their own, hand_to_user with what "sign-in".',
+  '- Needs an account on the company\'s site: google_sign_in when it offers Google, else sign up with account_password and account_submit, and email_code for the code or link it emails.',
+  '- The user already has an account there, or the site does not take the password: get a new one, once. Click its "Forgot password", type their email, press the button with reset_password, open the email with email_code, fill both fields with account_password (purpose "new-password"), then sign in. Only when that does not work, hand_to_user with what "sign-in".',
   '- A code the page says it emailed, on the application itself too: email_code, then go on.',
   '- A cover letter, or a document answering set questions, asked for as a file: attach_document.',
   `- A CAPTCHA, or a question that checks a person is there: fill in everything else on the form first, then hand_to_user with what "captcha", ${isAlone ? 'and finish' : 'then read the page again and send it'}.`,
@@ -251,13 +252,13 @@ function hostOf(url: string): string | null {
   return /^https?:/.test(url) && !isPortalLink(url) ? new URL(url).hostname : null
 }
 
-/** Keeps how the session got into a site, for the job's page, with a line in its history for an account made just now. */
+/** Keeps how the session got into a site, for the job's page, with a line in its history for an account made, or given a new password, just now. */
 function keepLogin(ctx: RunContext, row: Job, login: LoginSeen & { hasFailed?: boolean }): void {
   const { store, runId } = ctx
   store.transaction(() => {
     store.logins.save({ jobId: row.id, runId, host: login.host, how: login.how, email: login.email, hasFailed: login.hasFailed ?? false })
     if (login.isNew) {
-      const text = login.how === 'google' ? `Signed in to ${login.host} with Google` : `Made an account on ${login.host}`
+      const text = login.how === 'google' ? `Signed in to ${login.host} with Google` : login.how === 'reset' ? `Reset the password of your account on ${login.host}` : `Made an account on ${login.host}`
       store.activity.add({ kind: 'login', jobId: row.id, text, runId })
     }
   })
@@ -395,7 +396,10 @@ export function applySpec(store: Store, row: Job, resumeText: string | null, isA
         onSent: sent => (record.sent = sent),
         onSignIn: (url, isDone) => {
           const host = hostOf(url)
-          if (host) keepLogin(ctx, row, { host, how: 'own', email: isDone ? null : store.settings.ownEmail(), isNew: false, hasFailed: !isDone })
+          if (!host) return
+          // The user's to do: whatever password the app had made there never got it in.
+          store.accounts.refuse(host, true)
+          keepLogin(ctx, row, { host, how: 'own', email: isDone ? null : store.settings.ownEmail(), isNew: false, hasFailed: !isDone })
         },
       }),
       pastAnswersTool(ctx),

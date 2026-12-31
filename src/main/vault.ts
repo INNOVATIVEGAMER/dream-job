@@ -24,8 +24,8 @@ export function newPassword(): string {
 }
 
 /**
- * The passwords of the accounts the app makes on companies' careers sites,
- * one per site. Each is saved, locked, before it is typed anywhere, and never
+ * The passwords of the accounts the app makes on companies' careers sites, or
+ * resets there, one per site. Each is saved, locked, before it is typed anywhere, and never
  * leaves the main process but to the page it is for, or to the user in
  * Settings. Claude never sees one.
  */
@@ -35,25 +35,25 @@ export class Vault {
     private readonly cipher: Cipher,
   ) {}
 
-  /** The password for a site: the one kept, or, for a sign-up, a new one. Null when there is none, or the keychain is not open. */
-  passwordFor(host: string, email: string, isSignUp: boolean): string | null {
+  /**
+   * The password for a site: the one kept, or, for a sign-up, a new one. A
+   * `reset` always gets a new one. Null when there is none the site may take,
+   * or the keychain is not open.
+   */
+  passwordFor(host: string, email: string, purpose: 'sign-in' | 'sign-up' | 'reset'): string | null {
     if (!this.cipher.isReady()) return null
     const known = this.accounts.byHost(host)
-    if (known?.secret) {
+    if (known?.secret && known.state !== 'refused' && purpose !== 'reset') {
       const password = this.open(known.secret)
       if (password) {
         this.accounts.touch(host)
         return password
       }
     }
-    if (!isSignUp) return null
+    if (purpose === 'sign-in') return null
     const password = newPassword()
-    this.accounts.save({ host, email, how: 'password', secret: this.cipher.lock(password) })
+    this.accounts.save({ host, email, how: purpose === 'reset' ? 'reset' : 'password', secret: this.cipher.lock(password) })
     return password
-  }
-
-  hasPassword(host: string): boolean {
-    return !!this.accounts.byHost(host)?.secret
   }
 
   /** For the user, in Settings. */

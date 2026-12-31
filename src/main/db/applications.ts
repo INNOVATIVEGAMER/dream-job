@@ -112,7 +112,7 @@ export class Logins {
   sent(jobId: number, runId: number, host: string): void {
     this.db.prepare('DELETE FROM job_logins WHERE job_id = ? AND run_id = ? AND failed = 1').run(jobId, runId)
     if (this.db.prepare('SELECT 1 FROM job_logins WHERE job_id = ? AND run_id = ?').get(jobId, runId)) return
-    const account = this.db.prepare('SELECT how, email FROM accounts WHERE host = ?').get(host) as { how: LoginKind; email: string } | undefined
+    const account = this.db.prepare("SELECT how, email FROM accounts WHERE host = ? AND state <> 'refused'").get(host) as { how: LoginKind; email: string } | undefined
     this.save({ jobId, runId, host, how: account?.how ?? 'none', email: account?.email ?? null })
   }
 
@@ -120,8 +120,8 @@ export class Logins {
   forJob(jobId: number): JobLogin[] {
     return this.db
       .prepare(
-        `SELECT l.id, l.run_id AS runId, l.host, l.how, l.email, l.failed AS hasFailed, l.at, CASE WHEN a.secret IS NOT NULL THEN a.id END AS accountId
-         FROM job_logins l LEFT JOIN accounts a ON a.host = l.host AND l.how = 'password' WHERE l.job_id = ? ORDER BY l.at DESC, l.id DESC`,
+        `SELECT l.id, l.run_id AS runId, l.host, l.how, l.email, l.failed AS hasFailed, l.at, CASE WHEN a.secret IS NOT NULL AND a.state <> 'refused' THEN a.id END AS accountId
+         FROM job_logins l LEFT JOIN accounts a ON a.host = l.host AND l.how IN ('password', 'reset') WHERE l.job_id = ? ORDER BY l.at DESC, l.id DESC`,
       )
       .all(jobId)
       .map(raw => {

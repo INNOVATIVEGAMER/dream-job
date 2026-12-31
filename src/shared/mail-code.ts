@@ -21,9 +21,12 @@ const key = (text: string): string => text.toLowerCase().replace(/[^a-z0-9]+/g, 
 
 export type MailRow = { fromName: string; fromEmail: string; subject: string }
 
-/** Whether an email is this site's own word about signing in or a code: from the site, its mail service, or the company by name. */
-export function isSiteMail(row: MailRow, host: string, company: string): boolean {
-  if (!/(code|verif|confirm|activat|one.?time|otp|passcode|sign.?in|log.?in|sign.?up|regist|account|complete)/i.test(row.subject)) return false
+const ABOUT_SIGN_IN = /(code|verif|confirm|activat|one.?time|otp|passcode|sign.?in|log.?in|sign.?up|regist|account|complete)/i
+const ABOUT_RESET = /(password|passcode|reset|recover|forgot|credential|access|code|verif|sign.?in|log.?in|account)/i
+
+/** Whether an email is this site's own word about signing in or a code: from the site, its mail service, or the company by name. `isReset`: about a new password the app asked for. */
+export function isSiteMail(row: MailRow, host: string, company: string, isReset = false): boolean {
+  if (!(isReset ? ABOUT_RESET : ABOUT_SIGN_IN).test(row.subject)) return false
   const from = rootOf(row.fromEmail.split('@')[1] ?? '')
   const site = rootOf(host)
   if (from && (from === site || (SENDS_FROM[site] ?? []).some(one => rootOf(one) === from))) return true
@@ -56,4 +59,24 @@ export function linkIn(links: readonly { text: string; href: string }[]): string
   const wanted = links.filter(one => /^https:\/\//i.test(one.href) && !/unsubscribe|privacy|terms|preferences|help|support/i.test(`${one.text} ${one.href}`))
   const said = wanted.find(one => /\b(verify|confirm|activate|validate|complete)\b/i.test(one.text)) ?? wanted.find(one => /\b(sign.?in|log.?in|continue|access)\b/i.test(one.text))
   return said?.href ?? wanted.find(one => /(verif|confirm|activat|validat)/i.test(one.href))?.href ?? null
+}
+
+/** Sites that give each company a host of its own under one name, and mail for all of them from one address. */
+const ONE_HOST_EACH = /\.myworkday(jobs|site)\.com$/i
+
+/**
+ * The link an email gives to choose a new password on `host`. Never another
+ * company's on a system they share: two of them may be mailing at once.
+ */
+export function resetLinkIn(links: readonly { text: string; href: string }[], host: string): string | null {
+  const wanted = links.filter(({ text, href }) => {
+    if (!/^https:\/\//i.test(href) || !URL.canParse(href) || /unsubscribe|privacy|terms|preferences/i.test(`${text} ${href}`)) return false
+    const to = new URL(href).hostname
+    return !(ONE_HOST_EACH.test(to) && ONE_HOST_EACH.test(host) && to !== host)
+  })
+  const said =
+    wanted.find(one => /\b(reset|change|create|choose|set|new)\b.{0,30}\bpassword\b|\breset\b/i.test(one.text)) ??
+    wanted.find(one => /(reset|passw|recover|forgot)/i.test(new URL(one.href).pathname + new URL(one.href).search)) ??
+    wanted.find(one => new URL(one.href).hostname === host && /\b(here|link|continue)\b/i.test(one.text))
+  return said?.href ?? null
 }
