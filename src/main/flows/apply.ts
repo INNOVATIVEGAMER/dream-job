@@ -6,6 +6,7 @@ import { cleanLink, isPortalLink } from '../../shared/links'
 import { experienceMonths } from '../../shared/profile'
 import type { Job, Portal } from '../../shared/types'
 import { accountTools } from '../browser/account-tools'
+import type { LoginSeen } from '../browser/account-tools'
 import { fileInputScript } from '../browser/page-scripts'
 import { browserTools, guarded, refuse, REFUSE, say } from '../browser/tools'
 import type { ApplyRecord } from '../browser/tools'
@@ -231,13 +232,33 @@ function noteOf(record: ApplyRecord, summary: string): string {
     .join('\n')
 }
 
-/** Marks the job applied and keeps the application: its form as it went out. */
+/** The careers site at a URL, or null for a portal, whose sign-in is the user's own. */
+function hostOf(url: string): string | null {
+  return /^https?:/.test(url) && !isPortalLink(url) ? new URL(url).hostname : null
+}
+
+/** Keeps how the session got into a site, for the job's page, with a line in its history for an account made just now. */
+function keepLogin(ctx: RunContext, row: Job, login: LoginSeen & { hasFailed?: boolean }): void {
+  const { store, runId } = ctx
+  store.transaction(() => {
+    store.logins.save({ jobId: row.id, runId, host: login.host, how: login.how, email: login.email, hasFailed: login.hasFailed ?? false })
+    if (login.isNew) {
+      const text = login.how === 'google' ? `Signed in to ${login.host} with Google` : `Made an account on ${login.host}`
+      store.activity.add({ kind: 'login', jobId: row.id, text, runId })
+    }
+  })
+  ctx.changed('jobs')
+}
+
+/** Marks the job applied and keeps the application: its form as it went out, and the site it went to when that asked for no account. */
 function keep(store: Store, row: Job, record: ApplyRecord, summary: string, runId: number, lane: string): void {
   const sent = record.sent!
   store.transaction(() => {
     store.jobs.markApplied(row.id, noteOf(record, summary), runId)
     store.routine.clear(row.id)
     store.applications.add({ jobId: row.id, runId, lane, route: sent.route, byUser: sent.byUser, form: sent.form })
+    const host = sent.route === 'company-site' ? hostOf(sent.form?.url ?? '') : null
+    if (host) store.logins.sent(row.id, runId, host)
   })
 }
 
@@ -325,9 +346,16 @@ export function applySpec(store: Store, row: Job, resumeText: string | null, isA
     prompt: 'Apply to this posting.',
     tools: ctx => [
       ...(portal ? applyTools(ctx, portal, record) : []),
-      ...browserTools(ctx, REFUSE.apply, { submitForm: true, onSent: sent => (record.sent = sent) }),
+      ...browserTools(ctx, REFUSE.apply, {
+        submitForm: true,
+        onSent: sent => (record.sent = sent),
+        onSignIn: (url, isDone) => {
+          const host = hostOf(url)
+          if (host) keepLogin(ctx, row, { host, how: 'own', email: isDone ? null : store.settings.ownEmail(), isNew: false, hasFailed: !isDone })
+        },
+      }),
       pastAnswersTool(ctx),
-      ...(ctx.helpers ? [...accountTools(ctx, ctx.helpers, row), documentTool(ctx, ctx.helpers, row, record)] : []),
+      ...(ctx.helpers ? [...accountTools(ctx, ctx.helpers, row, login => keepLogin(ctx, row, login)), documentTool(ctx, ctx.helpers, row, record)] : []),
     ],
     output: Output,
     finish: (answer, ctx) => finish(store, row, record, answer, ctx),

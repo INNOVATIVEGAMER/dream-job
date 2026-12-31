@@ -422,7 +422,7 @@ export type JobOutreach = Outreach & { name: string; headline: string; profileUr
 /* Activity: what happened, and what caused it                         */
 /* ------------------------------------------------------------------ */
 
-export const ACTIVITY_KINDS = ['status', 'request-sent', 'connected', 'outreach', 'joined', 'left', 'note', 'edit', 'funded'] as const
+export const ACTIVITY_KINDS = ['status', 'request-sent', 'connected', 'outreach', 'joined', 'left', 'note', 'edit', 'funded', 'login'] as const
 export type ActivityKind = (typeof ACTIVITY_KINDS)[number]
 
 /** One thing that happened to a job, a person or an outreach, with the run or email that caused it. */
@@ -788,6 +788,28 @@ export type Application = {
   title: string
   /** Empty when there was no form, as with a profile sent in one press. */
   fields: FormField[]
+}
+
+/**
+ * How an application got into the site it went to: an account the app made,
+ * the user's Google account, an account of their own, or none at all.
+ */
+export const LOGIN_KINDS = ['password', 'google', 'own', 'none'] as const
+export type LoginKind = (typeof LOGIN_KINDS)[number]
+
+/** One site's sign-in for one job, as a run did it. */
+export type JobLogin = {
+  id: number
+  runId: number | null
+  host: string
+  how: LoginKind
+  /** The address it was signed in with, or that the site emailed a code to. */
+  email: string | null
+  /** The site did not let the app in, and the sign-in was left for the user. */
+  hasFailed: boolean
+  at: string
+  /** The app's account there, while its password is kept: its id in Settings, Accounts. */
+  accountId: number | null
 }
 
 /** What a run is waiting on the user for. */

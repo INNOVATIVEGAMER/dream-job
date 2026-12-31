@@ -1,7 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite'
 
 import { answerOf } from '../../shared/form'
-import type { Application, ApplicationForm, FormField } from '../../shared/types'
+import type { Application, ApplicationForm, FormField, JobLogin, LoginKind } from '../../shared/types'
 import { now } from './database'
 
 const COLUMNS = 'id, job_id AS jobId, run_id AS runId, lane, sent, route, by_user AS byUser, reviewed AS isReviewed, url, title, fields'
@@ -82,5 +82,51 @@ export class Applications {
       }
     }
     return found
+  }
+}
+
+/**
+ * How each application got into its site, one row per job, run and site. The
+ * password itself stays with the account, locked: here is only which one.
+ */
+export class Logins {
+  constructor(private readonly db: DatabaseSync) {}
+
+  /** Notes how a run signed in for a job. The last way it did on a site stands, and going without an account never replaces one. */
+  save(entry: { jobId: number; runId: number | null; host: string; how: LoginKind; email: string | null; hasFailed?: boolean }): void {
+    this.db
+      .prepare(
+        `INSERT INTO job_logins (job_id, run_id, host, how, email, failed, at) VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (job_id, run_id, host) ${
+           entry.how === 'none' ? 'DO NOTHING' : 'DO UPDATE SET how = excluded.how, email = COALESCE(excluded.email, job_logins.email), failed = excluded.failed, at = excluded.at'
+         }`,
+      )
+      .run(entry.jobId, entry.runId, entry.host, entry.how, entry.email, entry.hasFailed ? 1 : 0, now())
+  }
+
+  /**
+   * An application a run sent to a site: whatever sign-in failed on the way
+   * was not needed. With no other, Chrome was still signed in to the app's
+   * account there, or the site asked for none.
+   */
+  sent(jobId: number, runId: number, host: string): void {
+    this.db.prepare('DELETE FROM job_logins WHERE job_id = ? AND run_id = ? AND failed = 1').run(jobId, runId)
+    if (this.db.prepare('SELECT 1 FROM job_logins WHERE job_id = ? AND run_id = ?').get(jobId, runId)) return
+    const account = this.db.prepare('SELECT how, email FROM accounts WHERE host = ?').get(host) as { how: LoginKind; email: string } | undefined
+    this.save({ jobId, runId, host, how: account?.how ?? 'none', email: account?.email ?? null })
+  }
+
+  /** A job's sign-ins, newest first. */
+  forJob(jobId: number): JobLogin[] {
+    return this.db
+      .prepare(
+        `SELECT l.id, l.run_id AS runId, l.host, l.how, l.email, l.failed AS hasFailed, l.at, CASE WHEN a.secret IS NOT NULL THEN a.id END AS accountId
+         FROM job_logins l LEFT JOIN accounts a ON a.host = l.host AND l.how = 'password' WHERE l.job_id = ? ORDER BY l.at DESC, l.id DESC`,
+      )
+      .all(jobId)
+      .map(raw => {
+        const row = raw as Omit<JobLogin, 'hasFailed'> & { hasFailed: number }
+        return { ...row, hasFailed: Boolean(row.hasFailed) }
+      })
   }
 }

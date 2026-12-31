@@ -24,7 +24,7 @@ import type {
   TrackerView,
 } from '../../shared/types'
 import { ActivityLog } from './activity'
-import { Applications } from './applications'
+import { Applications, Logins } from './applications'
 import { Chats } from './chats'
 import { Companies, furthest, NeverShow } from './companies'
 import { openDatabase } from './database'
@@ -54,6 +54,7 @@ export class Store {
   readonly neverShow: NeverShow
   readonly chats: Chats
   readonly applications: Applications
+  readonly logins: Logins
   readonly funded: Funded
   readonly routine: RoutineStore
   readonly accounts: Accounts
@@ -70,6 +71,7 @@ export class Store {
     this.neverShow = new NeverShow(this.companies)
     this.chats = new Chats(db)
     this.applications = new Applications(db)
+    this.logins = new Logins(db)
     this.funded = new Funded(db, this.companies, this.activity)
     this.routine = new RoutineStore(db)
     this.accounts = new Accounts(db)
@@ -275,7 +277,7 @@ export class Store {
     return { company, jobs: this.jobs.forCompany(id), people, activity: this.activity.forCompany(id), funded: this.funded.detail(id) }
   }
 
-  /** One job's page: the job, its company, its history, who was asked about it, and what was sent when applying. */
+  /** One job's page: the job, its company, its history, who was asked about it, what was sent when applying, and with which sign-in. */
   jobDetail(id: number): JobDetail | null {
     const job = this.jobs.get(id)
     if (!job) return null
@@ -289,6 +291,7 @@ export class Store {
       activity: this.activity.forJob(id),
       outreach: this.outreach.forJob(id),
       applications: this.applications.forJob(id),
+      logins: this.logins.forJob(id),
     }
   }
 

@@ -51,7 +51,7 @@ Up to 5 at a time, from your resume and your saved answers.
 
 Easy Apply, the boards' own forms, and company career sites. It fills in each form and sends it without stopping. You can watch the form fill in and change an answer before it goes, and what went out is kept with the job.
 
-It doesn't ask about pay, contract type or city: picking a job settles that. A question you answered on an earlier application is answered the same way. On a careers site it signs in with your Google account, or makes an account with your email and a password it keeps locked with your keychain, reads the code the site emails you, and writes a cover letter as a PDF where one is asked for.
+It doesn't ask about pay, contract type or city: picking a job settles that. A question you answered on an earlier application is answered the same way. On a careers site it signs in with your Google account, or makes an account with your email and a password it keeps locked with your keychain, reads the code the site emails you, and writes a cover letter as a PDF where one is asked for. The job's page shows how it signed in, with the password a click away, so you can log in there later.
 
 What only you can do is listed under **Left for you** in the tracker, right below Found: a CAPTCHA with the rest of the form filled in, a question with no saved answer, a page it can't read. Press Apply on one of those and it stops for you at that step only.
 

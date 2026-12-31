@@ -8,7 +8,7 @@ import { askBlock } from '../../../shared/profile'
 import { isUndisclosed, UNDISCLOSED_WHY } from '../../../shared/referral'
 import type { JobEdit } from '../../../shared/api'
 import { ACTIVE_STATUSES, APPLY_ROUTE_NAMES, OUTREACH_STATE_NAMES, OUTREACH_STATES, SOURCE_NAMES, SOURCES, STATUS_NAMES, STATUSES, WORK_MODE_NAMES, WORK_MODES } from '../../../shared/types'
-import type { Application, JobOutreach, OutreachState, PeopleCount, Source, WorkMode } from '../../../shared/types'
+import type { Application, JobLogin, JobOutreach, OutreachState, PeopleCount, Source, WorkMode } from '../../../shared/types'
 import { api } from '../lib/api'
 import { useData } from '../lib/data'
 import { useExperience } from '../lib/experience'
@@ -43,6 +43,7 @@ import {
   TableRow,
 } from '../ui/nx'
 import { AskReferralDialog } from './AskReferral'
+import { SignIn, SignIns } from './job/SignIn'
 import { FormView } from './run/Form'
 
 /** Where an application on the portal itself goes, by route. */
@@ -102,11 +103,11 @@ function AskRow({ ask }: { ask: JobOutreach }): JSX.Element {
   )
 }
 
-/** One application that went out: when, where, who pressed the last button, and its form as it was sent, a click away. */
-function SentApplication({ application }: { application: Application }): JSX.Element {
+/** One application that went out: when, where, who pressed the last button, how its site was signed in to, and its form as it was sent, a click away. */
+function SentApplication({ application, logins }: { application: Application; logins: JobLogin[] }): JSX.Element {
   const count = application.fields.length
   return (
-    <div className="nx:flex nx:flex-col nx:gap-1">
+    <div className="nx:flex nx:flex-col nx:gap-2">
       <Numbers
         items={[
           day(application.sent),
@@ -121,6 +122,7 @@ function SentApplication({ application }: { application: Application }): JSX.Ele
             : []),
         ]}
       />
+      <SignIns application={application} logins={logins} />
       {count === 0 ? (
         <span className="nx:typography-body-small nx:text-muted-foreground">No form was read for this one.</span>
       ) : (
@@ -160,7 +162,11 @@ export function JobScreen({ id }: { id: number }): JSX.Element {
     )
   }
 
-  const { company, people, outreach, activity, companyJobs, applications } = detail.data
+  const { company, people, outreach, activity, companyJobs, applications, logins } = detail.data
+  // Sites signed in to for an application that has not gone out, each as it was last time.
+  const sentIn = new Set(applications.map(application => application.runId))
+  const sentHosts = new Set(logins.filter(login => sentIn.has(login.runId)).map(login => login.host))
+  const openLogins = logins.filter((login, i) => !sentHosts.has(login.host) && logins.findIndex(one => one.host === login.host) === i)
   const companyTo = `/company/${company.id}`
   const isActive = ACTIVE_STATUSES.includes(job.status)
   const save = (change: JobEdit): Promise<void> => api.tracker.edit(job.id, change)
@@ -323,9 +329,16 @@ export function JobScreen({ id }: { id: number }): JSX.Element {
               <Group title={applications.length === 1 ? 'Application' : 'Applications'}>
                 <div className="nx:flex nx:flex-col nx:gap-4">
                   {applications.map(application => (
-                    <SentApplication key={application.id} application={application} />
+                    <SentApplication key={application.id} application={application} logins={logins.filter(login => login.runId === application.runId)} />
                   ))}
                 </div>
+              </Group>
+            )}
+            {openLogins.length > 0 && (
+              <Group title="Sign-in">
+                {openLogins.map(login => (
+                  <SignIn key={login.id} login={login} />
+                ))}
               </Group>
             )}
             <Group title="Notes">

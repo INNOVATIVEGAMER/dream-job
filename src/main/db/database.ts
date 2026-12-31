@@ -524,6 +524,22 @@ const MIGRATIONS: Migration[] = [
 
   // Where a step left for the user is done, such as the email that asks for it.
   db => db.exec('ALTER TABLE left_jobs ADD COLUMN link TEXT'),
+
+  // How the app got into each site an application went to: which account, never its password.
+  db =>
+    db.exec(`
+      CREATE TABLE job_logins (
+        id INTEGER PRIMARY KEY,
+        job_id INTEGER NOT NULL REFERENCES jobs (id) ON DELETE CASCADE,
+        run_id INTEGER,
+        host TEXT NOT NULL,
+        how TEXT NOT NULL,
+        email TEXT,
+        failed INTEGER NOT NULL DEFAULT 0,
+        at TEXT NOT NULL,
+        UNIQUE (job_id, run_id, host)
+      );
+    `),
 ]
 
 type StepRow = { id: number; at: string; kind: string; text: string }

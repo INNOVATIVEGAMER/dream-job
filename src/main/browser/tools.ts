@@ -4,9 +4,10 @@ import { basename, dirname, join } from 'node:path'
 import { z } from 'zod'
 
 import { isPending, sameAnswer } from '../../shared/form'
+import { portalOf } from '../../shared/links'
 import { TOOL_SITE_NAMES } from '../../shared/types'
 import type { LeftReason } from '../../shared/routine'
-import type { ApplicationForm, Portal, ToolSite, WrittenAnswer } from '../../shared/types'
+import type { ApplicationForm, ToolSite, WrittenAnswer } from '../../shared/types'
 import { defineTool } from '../runs/engine'
 import type { AnyTool, RunContext } from '../runs/engine'
 import { pickOption, pressRef, setField, typeInto } from './actions'
@@ -52,23 +53,6 @@ export function namedResume(ctx: RunContext): string | null {
   const path = join(dir, name)
   copyFileSync(ctx.resumePath, path)
   return path
-}
-
-/** The portal a URL belongs to, if any. */
-export function portalOf(url: string): Portal | null {
-  try {
-    const host = new URL(url).hostname
-    if (/(^|\.)linkedin\.com$/.test(host)) return 'linkedin'
-    if (/(^|\.)(wellfound\.com|angel\.co)$/.test(host)) return 'wellfound'
-    if (/(^|\.)instahyre\.com$/.test(host)) return 'instahyre'
-    if (/(^|\.)jsgurujobs\.com$/.test(host)) return 'jsgurujobs'
-    if (/(^|\.)onlyfrontendjobs\.com$/.test(host)) return 'onlyfrontendjobs'
-    if (/(^|\.)workatastartup\.com$/.test(host)) return 'workatastartup'
-    if (/(^|\.)weekday\.works$/.test(host)) return 'weekday'
-  } catch {
-    // not a URL: no portal
-  }
-  return null
 }
 
 /** The site a URL belongs to among those with their own tools: a portal, or Gmail. */
@@ -247,12 +231,13 @@ function leftReason(what: string, reason: string): LeftReason {
 /**
  * The tools Claude gets on any site. They drive the tab the app follows in
  * its own Chrome, with real mouse and keyboard input. `refusing` is the
- * flow's list of words click never presses.
+ * flow's list of words click never presses. `onSignIn` hears a sign-in handed
+ * to the user: where, and whether they did it or it was left for them.
  */
 export function browserTools(
   ctx: RunContext,
   refusing: string,
-  options: { submitForm?: boolean; onSent?: (sent: Sent) => void } = {},
+  options: { submitForm?: boolean; onSent?: (sent: Sent) => void; onSignIn?: (url: string, isDone: boolean) => void } = {},
 ): AnyTool[] {
   const tools: AnyTool[] = [
     defineTool(
@@ -367,7 +352,9 @@ export function browserTools(
       },
       ({ reason, what }) =>
         guarded(async () => {
+          const signIn = what === 'sign-in' ? (await ctx.chrome.page().catch(() => ({ url: '' }))).url : ''
           if (ctx.away) {
+            if (signIn) options.onSignIn?.(signIn, false)
             ctx.away.leave({ reason: leftReason(what, reason), need: reason })
             ctx.log('warn', `Left for you: ${reason}`)
             return refuse(
@@ -380,6 +367,7 @@ export function browserTools(
           ctx.log('warn', `Handed to you: ${reason}`)
           const reply = await ctx.ask({ kind: 'handover', reason, what })
           if (reply.kind !== 'resume') return refuse('The user stopped the run. Finish now without doing anything more.')
+          if (signIn) options.onSignIn?.(signIn, true)
           ctx.log('step', 'You resumed')
           return say('The user says they are done. Read the page again before going on.')
         }),

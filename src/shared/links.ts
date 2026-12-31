@@ -1,3 +1,5 @@
+import type { Portal } from './types'
+
 /** Query parameters that only track where a click came from. */
 const TRACKING = /^(utm_.+|gh_src|lever-source|source|src|ref|refid|trk|trackingid|ccuid|iis|iisn)$/i
 
@@ -23,12 +25,26 @@ export function linkKey(url: string): string {
   }
 }
 
-/** A link on one of the portals the app drives, as opposed to a company's own apply page. */
-export function isPortalLink(url: string | null | undefined): boolean {
-  if (!url) return false
+/** Each portal's own hosts. */
+const PORTAL_HOSTS: Record<Portal, RegExp> = {
+  linkedin: /(^|\.)linkedin\.com$/,
+  wellfound: /(^|\.)(wellfound\.com|angel\.co)$/,
+  instahyre: /(^|\.)instahyre\.com$/,
+  jsgurujobs: /(^|\.)jsgurujobs\.com$/,
+  onlyfrontendjobs: /(^|\.)onlyfrontendjobs\.com$/,
+  workatastartup: /(^|\.)workatastartup\.com$/,
+  weekday: /(^|\.)weekday\.works$/,
+}
+
+/** The portal a URL belongs to, if any. */
+export function portalOf(url: string): Portal | null {
   try {
-    return /(^|\.)(linkedin\.com|wellfound\.com|angel\.co|instahyre\.com|jsgurujobs\.com|onlyfrontendjobs\.com|workatastartup\.com|weekday\.works)$/.test(new URL(url).hostname)
+    const { hostname } = new URL(url)
+    return (Object.keys(PORTAL_HOSTS) as Portal[]).find(portal => PORTAL_HOSTS[portal].test(hostname)) ?? null
   } catch {
-    return false
+    return null
   }
 }
+
+/** A link on one of the portals the app drives, as opposed to a company's own apply page. */
+export const isPortalLink = (url: string | null | undefined): boolean => !!url && portalOf(url) !== null

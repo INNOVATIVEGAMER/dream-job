@@ -1,13 +1,14 @@
 import { z } from 'zod'
 
+import { portalOf } from '../../shared/links'
 import { codeIn, isSiteMail, linkIn, rootOf } from '../../shared/mail-code'
-import type { Job } from '../../shared/types'
+import type { Job, LoginKind } from '../../shared/types'
 import type { AnyTool, Helpers, RunContext } from '../runs/engine'
 import { defineTool } from '../runs/engine'
 import { emailLink, gmailSearch, LIST_SCRIPT, READ_LINKS_SCRIPT, READ_SCRIPT } from '../portals/gmail'
 import type { PageDriver } from './chrome'
 import { accountFormScript, codeFieldScript, codeHeldScript, googleStepScript, passwordFieldScript, pointScript } from './page-scripts'
-import { guarded, portalOf, refuse, say } from './tools'
+import { guarded, refuse, say } from './tools'
 
 const sleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms))
 
@@ -128,6 +129,9 @@ async function findMail(helpers: Helpers, host: string, company: string, since: 
   }
 }
 
+/** How the session got into a site: `isNew` when the account was made just now. */
+export type LoginSeen = { host: string; how: LoginKind; email: string | null; isNew: boolean }
+
 /** One mailbox: sessions that wait for a code take turns, so none reads another's. */
 let mailTurn: Promise<unknown> = Promise.resolve()
 
@@ -136,9 +140,9 @@ let mailTurn: Promise<unknown> = Promise.resolve()
  * Google account where the site offers it, or with an account of the site's
  * own that the app makes. The app types the password and any emailed code;
  * Claude sees neither. The user's own accounts, such as Google or LinkedIn,
- * are never signed in to.
+ * are never signed in to. `onLogin` hears each way in, for the job's page.
  */
-export function accountTools(ctx: RunContext, helpers: Helpers, job: Job): AnyTool[] {
+export function accountTools(ctx: RunContext, helpers: Helpers, job: Job, onLogin: (login: LoginSeen) => void): AnyTool[] {
   const { store } = ctx
   const email = store.settings.ownEmail()
   const noEmail = 'The user has no email address in their saved form answers. Call hand_to_user with what "sign-in".'
@@ -162,7 +166,9 @@ export function accountTools(ctx: RunContext, helpers: Helpers, job: Job): AnyTo
           const problem = await throughGoogle(popup ?? ctx.chrome, email, !!popup).finally(() => popup?.close().catch(() => undefined))
           await ctx.chrome.settle()
           if (problem) return refuse(`${problem} Use the site's own sign-up with account_password if it has one; otherwise call hand_to_user with what "sign-in".`)
+          const isNew = !store.accounts.byHost(site.host)
           store.accounts.save({ host: site.host, email, how: 'google', secret: null })
+          onLogin({ host: site.host, how: 'google', email, isNew })
           ctx.changed('sites')
           ctx.log('good', `Signed in to ${site.host} with Google`)
           return say('Google is done. Read the page to see whether the site signed the user in.')
@@ -191,6 +197,7 @@ export function accountTools(ctx: RunContext, helpers: Helpers, job: Job): AnyTo
             await ctx.chrome.insertText(password)
           }
           if (!hadOne) ctx.log('step', `Made a password for an account on ${site.host}`)
+          onLogin({ host: site.host, how: 'password', email, isNew: !hadOne })
           ctx.changed('sites')
           return say('Typed the password.')
         }),
@@ -241,12 +248,14 @@ export function accountTools(ctx: RunContext, helpers: Helpers, job: Job): AnyTo
               return refuse(`${problem} Read the page again and give the first box, or call hand_to_user with what "code".`)
             }
             ctx.log('good', `Typed the code ${site.host} emailed`)
+            onLogin({ host: site.host, how: 'none', email, isNew: false })
             return say('Typed the code. Press the button that goes on: account_submit, or submit_form if this is the application itself.')
           }
           const link = linkIn(found.links)
           if (!link || portalOf(link) || OWN_ACCOUNTS.test(rootOf(new URL(link).hostname))) return refuse('The email holds no confirmation link the app could use. Call hand_to_user with what "code".')
           await ctx.chrome.openPage(link)
           ctx.log('good', `Opened the link ${site.host} emailed`)
+          onLogin({ host: site.host, how: 'none', email, isNew: false })
           return say('Opened the link. Read the page.')
         }),
     ),

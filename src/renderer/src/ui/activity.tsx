@@ -5,6 +5,7 @@ import {
   ChatTextIcon,
   CheckCircleIcon,
   EnvelopeIcon,
+  KeyIcon,
   MagnifyingGlassIcon,
   NoteIcon,
   PaperPlaneTiltIcon,
@@ -46,6 +47,8 @@ function iconOf(row: Activity): JSX.Element {
       return <SignOutIcon size={14} />
     case 'note':
       return <NoteIcon size={14} />
+    case 'login':
+      return <KeyIcon size={14} />
     case 'edit':
       return <PencilSimpleIcon size={14} />
     case 'funded':

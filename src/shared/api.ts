@@ -19,6 +19,7 @@ import type {
   HomeSummary,
   HuntWindow,
   Job,
+  JobLogin,
   JobOutreach,
   JobRow,
   NeverShowCompany,
@@ -44,8 +45,17 @@ import type {
   WorkMode,
 } from './types'
 
-/** One job's page: the job, its company, its history, who was asked about it, and the applications sent for it, each with its form as it went. */
-export type JobDetail = { job: Job; company: Company; companyJobs: number; people: PeopleCount; activity: Activity[]; outreach: JobOutreach[]; applications: Application[] }
+/** One job's page: the job, its company, its history, who was asked about it, the applications sent for it, each with its form as it went, and how each site was signed in to. */
+export type JobDetail = {
+  job: Job
+  company: Company
+  companyJobs: number
+  people: PeopleCount
+  activity: Activity[]
+  outreach: JobOutreach[]
+  applications: Application[]
+  logins: JobLogin[]
+}
 
 /** A past run: its line in history, every step, and, when its sessions were saved, the run as its screen showed it. */
 export type RunDetail = { summary: RunSummary; events: RunEvent[]; state: RunState | null }
