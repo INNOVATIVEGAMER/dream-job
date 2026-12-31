@@ -5,6 +5,7 @@ import {
   ChatCircleIcon,
   ChatTextIcon,
   ClockCounterClockwiseIcon,
+  ClockIcon,
   EnvelopeIcon,
   HandPalmIcon,
   ListChecksIcon,
@@ -64,6 +65,7 @@ const NEED_ICON: Record<NeedsYou['icon'], ReactNode> = {
   users: <UsersThreeIcon className="nx:text-success-subtle-foreground" />,
   chat: <ChatCircleIcon className="nx:text-success-subtle-foreground" />,
   reply: <ChatTextIcon className="nx:text-warning-subtle-foreground" />,
+  clock: <ClockIcon className="nx:text-warning-subtle-foreground" />,
   hand: <HandPalmIcon className="nx:text-warning-subtle-foreground" />,
   warning: <WarningIcon className="nx:text-warning-subtle-foreground" />,
   envelope: <EnvelopeIcon className="nx:text-warning-subtle-foreground" />,
@@ -74,6 +76,7 @@ const METRICS: [Status, string][] = [
   ['found', 'found to apply'],
   ['applied', 'applied'],
   ['outreached', 'outreached'],
+  ['following', 'following up'],
   ['referred', 'referred'],
   ['interview', 'in interviews'],
 ]

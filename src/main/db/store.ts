@@ -1,6 +1,8 @@
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite'
 
 import type { CompanyEdit, JobDetail, JobEdit } from '../../shared/api'
+import { dueAfter } from '../../shared/following'
+import type { NextMove, NextStep } from '../../shared/following'
 import { cleanLink } from '../../shared/links'
 import { askBlock, experienceFit, experienceMonths } from '../../shared/profile'
 import { addReferralText, isSameName, isUndisclosed } from '../../shared/referral'
@@ -35,6 +37,7 @@ import { Conversations, Replies } from './conversations'
 import type { ReadConversation } from './conversations'
 import { now, openDatabase } from './database'
 import { Emails } from './emails'
+import { Following } from './following'
 import { Funded } from './funded'
 import { changeLine, JOB_FROM, JOB_ROW, Jobs, toRow } from './jobs'
 import { OutreachStore } from './outreach'
@@ -47,7 +50,7 @@ import { SettingsStore } from './settings'
 /** Where an ask stands once its conversation came to this; null for one that says nothing about a referral. */
 const ASK_AFTER: Record<Meaning, OutreachState | null> = {
   referred: 'referred',
-  'will-refer': 'will-refer',
+  helping: 'helping',
   replied: 'replied',
   // They answered, and the job itself is over.
   filled: 'replied',
@@ -57,6 +60,9 @@ const ASK_AFTER: Record<Meaning, OutreachState | null> = {
   scam: null,
   other: null,
 }
+
+/** People waiting for the user that Home lists by name. */
+const PEOPLE_SHOWN = 5
 
 /** "23 Nov", as a message says it. */
 const dayText = (at: string): string => new Date(at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })
@@ -82,6 +88,7 @@ export class Store {
   readonly referrals: Referrals
   readonly conversations: Conversations
   readonly replies: Replies
+  readonly following: Following
   readonly funded: Funded
   readonly routine: RoutineStore
   readonly accounts: Accounts
@@ -102,6 +109,7 @@ export class Store {
     this.referrals = new Referrals(db)
     this.conversations = new Conversations(db)
     this.replies = new Replies(db)
+    this.following = new Following(this)
     this.funded = new Funded(db, this.companies, this.activity)
     this.routine = new RoutineStore(db)
     this.accounts = new Accounts(db)
@@ -332,6 +340,7 @@ export class Store {
       referral: this.referrals.get(id),
       conversations: this.conversations.forJob(id),
       replies: this.replies.forJob(id),
+      steps: this.following.steps(id),
     }
   }
 
@@ -361,32 +370,36 @@ export class Store {
     })
   }
 
-  /** Where a referral ask stands, as you set it. A referral moves its job to referred. */
+  /** Where a referral ask stands, as you set it. Its job moves with it: someone helping, or a referral. */
   setOutreachState(id: number, state: OutreachState): void {
     this.transaction(() => {
       const ask = this.outreach.get(id)
       if (!ask) throw new Error('That ask is no longer kept.')
       if (ask.state === state) return
       this.moveAsk(ask, state, {}, ': set by you')
-      const job = this.jobs.row(ask.jobId)
-      if (state === 'referred' && job && (job.status === 'applied' || job.status === 'outreached')) {
-        this.jobs.setStatus(job.id, 'referred', { text: `Referred by ${this.people.get(ask.personId)?.name ?? 'someone'}` })
-      }
+      if (state === 'helping') this.outreach.setNext(id, { who: 'them', text: 'is helping with a referral', on: dueAfter(this.lastSaid(ask.personId) ?? new Date()), from: 'days', quote: null })
+      this.following.settle(ask.jobId)
     })
   }
 
-  /** Moves an ask, with a line in its job's history. */
+  /** When something was last said in the conversation with someone, by either side. */
+  private lastSaid(personId: number): string | null {
+    return this.conversations.withPerson(personId)?.messages.at(-1)?.at || null
+  }
+
+  /** Moves an ask, with a line in its job's history. Whatever was open with them ends with it. */
   private moveAsk(ask: Outreach, state: OutreachState, cause: { runId?: number | null; emailId?: number | null }, ending = ''): void {
     const name = this.people.get(ask.personId)?.name ?? 'Someone'
     const said: Record<OutreachState, string> = {
       sent: `${name}: back to sent`,
       replied: `${name} replied`,
-      'will-refer': `${name} will refer you`,
+      helping: `${name} is helping`,
       referred: `${name} referred you`,
       declined: `${name} declined`,
       left: `${name} no longer works there`,
     }
     this.outreach.setState(ask.id, state)
+    this.outreach.setNext(ask.id, null)
     const companyId = this.jobs.row(ask.jobId)?.companyId ?? null
     this.activity.add({ kind: 'outreach', jobId: ask.jobId, personId: ask.personId, companyId, fromState: ask.state, toState: state, text: `${said[state]}${ending}`, ...cause })
   }
@@ -395,8 +408,8 @@ export class Store {
 
   /**
    * Records a referral an email tells of: the ask that led to it, the link it
-   * gives to apply through, and the job moving to referred. A job not applied
-   * to yet stays found, so the next routine applies through the link. `text`
+   * gives to apply through, and the job moving on: to following up while that
+   * link waits, to referred when there is none. A job not applied to yet stays found, so the next routine applies through the link. `text`
    * is the line for its history; "" when there is one already. Answers
    * who referred the user, and whether the link is kept to apply through.
    */
@@ -406,7 +419,7 @@ export class Store {
       if (!job) throw new Error('That job is no longer in the tracker.')
       const asks = this.outreach.forJob(job.id)
       // An email that names nobody is about the one who said they would, when there is only one.
-      const named = entry.name ? asks.filter(ask => isSameName(ask.name, entry.name)) : asks.filter(ask => ask.state === 'will-refer' || ask.state === 'referred')
+      const named = entry.name ? asks.filter(ask => isSameName(ask.name, entry.name)) : asks.filter(ask => ask.state === 'helping' || ask.state === 'referred')
       const ask = named.length === 1 ? named[0]! : null
       const known = ask || !entry.name ? [] : this.people.atCompany(job.companyId).filter(person => isSameName(person.name, entry.name))
       const person = ask ? { id: ask.personId, name: ask.name } : known.length === 1 ? known[0]! : null
@@ -416,7 +429,8 @@ export class Store {
         // What an earlier try left was about another way in.
         this.routine.clearTry(job.id)
       }
-      const to = job.status === 'discarded' ? 'found' : job.status === 'found' || job.status === 'interview' || job.status === 'offer' ? job.status : 'referred'
+      const isKept = job.status === 'found' || job.status === 'interview' || job.status === 'offer'
+      const to = job.status === 'discarded' ? 'found' : isKept ? job.status : this.referrals.get(job.id)?.state === 'new' ? 'following' : 'referred'
       if (to !== job.status) this.jobs.setStatus(job.id, to, { ...cause, text: entry.text })
       else if (entry.text) this.activity.add({ kind: 'referral', jobId: job.id, personId: person?.id ?? null, toState: 'new', text: entry.text, ...cause })
       return { name, isOpen: !!entry.link && this.referrals.open(job.id)?.link === entry.link }
@@ -434,14 +448,17 @@ export class Store {
       refused: `${job.company} already had your application, so it did not take the one with ${whose} referral`,
       closed: `${referral.name ? `${referral.name}'s` : 'The'} referral link says the job is closed`,
     }
+    this.referrals.settle(jobId, state, note)
+    this.activity.add({ kind: 'referral', jobId, personId: referral.personId, toState: state, text: said[state], runId })
     // The site has an application without the referral: the person who gave it can still have it added.
     if (state === 'refused' && referral.personId) {
+      const ask = this.outreach.find(jobId, referral.personId)
+      if (ask) this.outreach.setState(ask.id, 'helping')
       const applied = this.appliedOn(jobId)
       const draft = addReferralText({ name: referral.name, company: job.company, applied: applied ? dayText(applied) : null, email: this.settings.ownEmail(), reqId: job.reqId })
       this.replies.add({ kind: 'referral', personId: referral.personId, jobId, conversationId: this.conversations.withPerson(referral.personId)?.id ?? null, draft, resume: false }, runId)
     }
-    this.referrals.settle(jobId, state, note)
-    this.activity.add({ kind: 'referral', jobId, personId: referral.personId, toState: state, text: said[state], runId })
+    this.following.settle(jobId, { runId })
   }
 
   /** When a job was first applied to, before any referral: from its application, or its history when that was not kept. */
@@ -456,10 +473,11 @@ export class Store {
    * Keeps a conversation on LinkedIn with what it came to: where the ask stands,
    * the job with it, and the answer written for the user, if one is needed.
    * Someone the user asked by hand gets the ask recorded first, with the
-   * user's own message: `ownAsk`, or their first. Answers the job it is about.
+   * user's own message: `ownAsk`, or their first. `open` is what they said
+   * they would do, or asked the user for. Answers the job it is about.
    */
   recordConversation(
-    entry: { conversation: ReadConversation; ownAsk: ChatMessage | null; meaning: Meaning; note: string; jobId: number | null; nowAt: string | null; answer: { draft: string; resume: boolean } | null },
+    entry: { conversation: ReadConversation; ownAsk: ChatMessage | null; meaning: Meaning; note: string; jobId: number | null; nowAt: string | null; open: NextMove | null; answer: { draft: string; resume: boolean } | null },
     runId: number | null,
   ): JobRow | null {
     return this.transaction(() => {
@@ -481,7 +499,11 @@ export class Store {
       const moves = !!ask && !!next && ask.state !== next && ask.state !== 'referred' && (next !== 'replied' || ask.state === 'sent')
       if (ask && next && moves) this.moveAsk(ask, next, { runId }, waits)
       else if (waits) this.activity.add({ kind: 'outreach', jobId, personId, companyId: job?.companyId ?? null, text: `${name} asked you something`, runId })
-      if (job && meaning === 'referred' && (job.status === 'applied' || job.status === 'outreached')) this.jobs.setStatus(job.id, 'referred', { runId, text: `Referred by ${name}` })
+      if (ask && next === 'replied' && ask.state === 'helping') {
+        // "Ok" from someone who is on it already: they still are, and the days start anew.
+        const said = conversation.messages.at(-1)?.at
+        if (ask.next?.who === 'them') this.outreach.setNext(ask.id, { ...ask.next, on: dueAfter(said || new Date()), from: 'days', quote: null })
+      } else if (ask && next) this.outreach.setNext(ask.id, next === 'helping' && ask.state !== 'referred' ? entry.open : null)
       if (job && meaning === 'filled') {
         this.jobs.setPosting(job.id, 'closed', `${name} says it is filled`)
         this.activity.add({ kind: 'note', jobId: job.id, personId, text: `${name} says the position is filled`, runId })
@@ -498,6 +520,8 @@ export class Store {
       this.conversations.judge(conversationId, meaning, isPrivate ? '' : entry.note, jobId)
       if (entry.answer) this.replies.add({ kind: 'question', personId, jobId, conversationId, ...entry.answer }, runId)
       else this.replies.drop('question', { personId, conversationId })
+      this.replies.drop('follow-up', { personId, conversationId })
+      if (jobId) this.following.settle(jobId, { runId })
       return job
     })
   }
@@ -517,17 +541,37 @@ export class Store {
       this.replies.edit(replyId, text)
       this.replies.finish(replyId, 'sent')
       if (reply.conversationId) this.conversations.add(reply.conversationId, { by: 'you', at: now(), text })
-      this.activity.add({ kind: 'outreach', jobId: reply.jobId, personId: reply.personId, companyId: reply.jobId ? (this.jobs.row(reply.jobId)?.companyId ?? null) : null, text: `You replied to ${reply.name}` })
+      this.activity.add({ kind: 'outreach', jobId: reply.jobId, personId: reply.personId, companyId: reply.jobId ? (this.jobs.row(reply.jobId)?.companyId ?? null) : null, text: reply.kind === 'follow-up' ? `You followed up with ${reply.name}` : `You replied to ${reply.name}` })
       // The first word to someone at a company applied to is the ask itself: nobody is asked twice.
       if (reply.jobId && reply.personId && ACTIVE_STATUSES.includes(this.jobs.row(reply.jobId)!.status) && !this.outreach.forPerson(reply.personId).length) {
         this.recordOutreach({ jobId: reply.jobId, personId: reply.personId, message: text, resume: reply.resume }, null)
       }
+      this.following.sent(reply)
+    })
+  }
+
+  /** You will not send an answer: whatever else is open with them stands. */
+  dismissReply(replyId: number): void {
+    this.transaction(() => {
+      const reply = this.replies.get(replyId)
+      this.replies.finish(replyId, 'dismissed')
+      if (reply?.jobId) this.following.settle(reply.jobId)
+    })
+  }
+
+  /** Puts a follow-up aside for some more days: it comes back then as it is. */
+  waitWithReply(replyId: number): void {
+    this.transaction(() => {
+      const reply = this.replies.get(replyId)
+      if (reply?.kind !== 'follow-up' || reply.askId === null) return
+      this.replies.edit(replyId, reply.draft)
+      this.following.setDate(reply.askId, dueAfter(new Date()))
     })
   }
 
   /** How many jobs a run learned of a referral for, from an email or a message. */
   referredBy(runId: number): number {
-    return new Set(this.activity.ofRun(runId).filter(row => row.jobId && ((row.kind === 'outreach' && row.toState === 'referred') || (row.kind === 'referral' && row.toState === 'new') || (row.kind === 'status' && row.toState === 'referred'))).map(row => row.jobId)).size
+    return new Set(this.activity.ofRun(runId).filter(row => row.jobId && ((row.kind === 'outreach' && row.toState === 'referred') || (row.kind === 'referral' && row.toState === 'new') || (row.kind === 'status' && (row.toState === 'referred' || (row.toState === 'following' && row.emailId !== null))))).map(row => row.jobId)).size
   }
 
   /** The conversations a run read, each with its job and the answer that waits for the user. */
@@ -544,10 +588,8 @@ export class Store {
   /** You finished an application left for you: the job is applied, or referred when it was for a referral. */
   appliedByHand(jobId: number): void {
     this.transaction(() => {
-      const isReferred = !!this.referrals.open(jobId)
-      if (isReferred) this.settleReferral(jobId, 'applied', 'You finished it yourself', null)
-      const status = isReferred ? 'referred' : 'applied'
-      if (this.jobs.row(jobId)?.status !== status) this.jobs.setStatus(jobId, status, { text: 'You finished the application left for you' })
+      if (this.jobs.row(jobId)?.status === 'found') this.jobs.setStatus(jobId, 'applied', { text: 'You finished the application left for you' })
+      if (this.referrals.open(jobId)) this.settleReferral(jobId, 'applied', 'You finished it yourself', null)
       this.routine.clear(jobId)
     })
   }
@@ -645,18 +687,18 @@ export class Store {
     const left = this.routine.left().length
     if (left) needsYou.push({ id: 'left', icon: 'hand', title: `${left} ${left === 1 ? 'job' : 'jobs'} left for you`, body: 'Applications with a step only you can do', action: { label: 'Open', to: '#/tracker/left' } })
     // People waiting for the user, before anything the app waits for.
-    const waiting = this.replies.waiting().slice(0, 5).map((reply): NeedsYou => {
-      const job = reply.jobId ? this.jobs.row(reply.jobId) : null
-      const isAsking = reply.kind === 'question'
-      return {
-        id: `reply-${reply.id}`,
-        icon: 'reply',
-        title: isAsking ? `${reply.name} asked you something` : `${reply.name}'s referral is not on your application`,
-        body: isAsking ? `${job ? `${job.company}, ${job.role}` : reply.headline}. A reply is ready` : `${job?.company ?? 'The site'} already had one from you`,
-        action: { label: isAsking ? 'Reply' : 'Open', to: job ? `#/job/${job.id}` : `#/reply/${reply.id}` },
-      }
-    })
-    needsYou.unshift(...waiting)
+    const loose = this.replies.waiting().filter(reply => !reply.jobId).map((reply): NeedsYou => ({
+      id: `reply-${reply.id}`,
+      icon: 'reply',
+      title: `${reply.name} asked you something`,
+      body: `${reply.headline}. A reply is ready`,
+      action: { label: 'Reply', to: `#/reply/${reply.id}` },
+    }))
+    // Those about no job first: Following up, where the rest are, does not list them.
+    const moves = [...loose, ...this.following.yours().map(step => this.needFor(step))]
+    const more = moves.length - PEOPLE_SHOWN
+    if (more > 1) moves.splice(PEOPLE_SHOWN, more, { id: 'people-more', icon: 'reply', title: `${more} more people wait for you`, body: 'In Following up', action: { label: 'Open', to: '#/tracker/following' } })
+    needsYou.unshift(...moves)
     const last = this.runs.last('routine')
     if (routine.enabled && last?.status === 'failed') {
       needsYou.push({ id: 'routine', icon: 'warning', title: 'The daily routine did not run', body: last.result ?? 'It stopped on an error', action: { label: 'Open', to: '#/routine' } })
@@ -752,6 +794,17 @@ export class Store {
       email: this.emailSummary(),
       nextRoutine: nextRoutine(routine, this.settings.routineClock(), new Date())?.toISOString() ?? null,
     }
+  }
+
+  /** A step of the user's as Home lists it. */
+  private needFor(step: NextStep): NeedsYou {
+    const job = this.jobs.row(step.jobId)!
+    const of = `${job.company}, ${job.role}`
+    const base = { id: `step-${step.jobId}-${step.kind}-${step.askId ?? step.replyId}`, action: { label: 'Open', to: `#/job/${job.id}` } }
+    if (step.kind === 'todo') return { ...base, icon: 'hand', title: `${step.name} is waiting for you`, body: `${job.company}. ${step.text}` }
+    if (step.kind === 'quiet') return { ...base, icon: 'clock', title: `${step.name} has gone quiet`, body: step.replyId ? `${of}. A follow-up is ready` : of, action: { ...base.action, label: 'Follow up' } }
+    if (this.replies.get(step.replyId!)?.kind === 'referral') return { ...base, icon: 'reply', title: `${step.name}'s referral is not on your application`, body: `${job.company} already had one from you` }
+    return { ...base, icon: 'reply', title: `${step.name} asked you something`, body: `${of}. A reply is ready`, action: { ...base.action, label: 'Reply' } }
   }
 
   close(): void {

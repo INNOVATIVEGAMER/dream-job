@@ -15,11 +15,11 @@ import type { AnyTool, FlowSpec, RunContext } from '../runs/engine'
 
 const Output = z.object({ summary: z.string().describe('One line on what this check found') })
 
-/** The statuses an email may move a job to. Outreached follows a message that went, and referred comes with referral_email. */
+/** The statuses an email may move a job to. Outreached, following and referred follow the referral itself. */
 const MOVES = ['applied', 'interview', 'offer', 'rejected'] as const
 
 /** A job's open stages in order: an email moves a job forward only, except a rejection. */
-const ORDER: Status[] = ['found', 'applied', 'outreached', 'referred', 'interview', 'offer']
+const ORDER: Status[] = ['found', 'applied', 'outreached', 'following', 'referred', 'interview', 'offer']
 
 function canMove(from: Status, to: Status): boolean {
   if (from === to || from === 'dead' || from === 'discarded' || from === 'rejected') return false
@@ -67,7 +67,7 @@ function fundedLines(store: Store): string[] {
 
 function system(store: Store, count: number): string {
   const tracked = store.jobs
-    .withStatuses(['found', 'applied', 'outreached', 'referred', 'interview', 'offer'])
+    .withStatuses(ORDER)
     .sort((a, b) => b.updated.localeCompare(a.updated))
     .slice(0, 250)
   return [
@@ -310,7 +310,7 @@ function recordTools(ctx: RunContext, run: EmailRun): AnyTool[] {
     ),
     defineTool(
       'referral_email',
-      "Record that someone referred the user for a job, or that the company invites them to apply through a link of its own, from an email you read. The job moves to referred, and the app applies through the link. For a job in the tracker give job_id. For one it doesn't have, leave job_id out and give company and role as the email words them.",
+      "Record that someone referred the user for a job, or that the company invites them to apply through a link of its own, from an email you read. The job moves on, and the app applies through the link. For a job in the tracker give job_id. For one it doesn't have, leave job_id out and give company and role as the email words them.",
       {
         email: emailNumber,
         job_id: z.number().int().positive().optional(),

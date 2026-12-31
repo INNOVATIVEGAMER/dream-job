@@ -200,6 +200,7 @@ const JOB_VARIANT: Record<Status, Variant> = {
   discarded: 'secondary',
   applied: 'default',
   outreached: 'default',
+  following: 'information',
   referred: 'success',
   interview: 'success',
   offer: 'success',
@@ -207,7 +208,7 @@ const JOB_VARIANT: Record<Status, Variant> = {
   dead: 'secondary',
 }
 const PERSON_VARIANT: Record<PersonState, Variant> = { requested: 'secondary', connected: 'success' }
-const OUTREACH_VARIANT: Record<OutreachState, Variant> = { sent: 'default', replied: 'information', 'will-refer': 'information', referred: 'success', declined: 'secondary', left: 'secondary' }
+const OUTREACH_VARIANT: Record<OutreachState, Variant> = { sent: 'default', replied: 'information', helping: 'information', referred: 'success', declined: 'secondary', left: 'secondary' }
 
 // A job's status, a person's connection, and an ask share the one badge; "referred" reads the same in both.
 const STATUS_VARIANT: Record<string, Variant> = { ...OUTREACH_VARIANT, ...PERSON_VARIANT, ...JOB_VARIANT }

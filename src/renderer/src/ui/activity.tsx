@@ -5,6 +5,7 @@ import {
   ChatTextIcon,
   CheckCircleIcon,
   EnvelopeIcon,
+  HandshakeIcon,
   KeyIcon,
   MagnifyingGlassIcon,
   NoteIcon,
@@ -27,6 +28,7 @@ function statusIcon(to: string | null): JSX.Element {
   if (to === 'found') return <MagnifyingGlassIcon size={14} />
   if (to === 'applied') return <PaperPlaneTiltIcon size={14} />
   if (to === 'outreached') return <ChatTextIcon size={14} />
+  if (to === 'following') return <HandshakeIcon size={14} />
   if (to === 'discarded') return <ArchiveIcon size={14} />
   if (to === 'rejected' || to === 'dead') return <XCircleIcon size={14} />
   return <CheckCircleIcon size={14} />

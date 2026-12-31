@@ -6,6 +6,7 @@ import type { BrowserWindow } from 'electron'
 import { z } from 'zod'
 
 import type { Channel, JobDetail, RunDetail } from '../shared/api'
+import { isDay } from '../shared/following'
 import { isEmail } from '../shared/funded'
 import { cleanLink } from '../shared/links'
 import { OUTREACH_STATES, SIGN_IN_SITES, SIGN_IN_URLS, STAGES, STATUSES, WORK_MODES } from '../shared/types'
@@ -90,6 +91,7 @@ export function registerIpc(deps: IpcDeps): void {
 
     'tracker:companies': query => store.trackerList(CompanyQuery.parse(query)),
     'tracker:get': (jobId): JobDetail | null => store.jobDetail(id.parse(jobId)),
+    'tracker:following': () => store.following.list(),
     'tracker:setStatus': (jobId, status) => {
       store.jobs.setStatus(id.parse(jobId), z.enum(STATUSES).parse(status))
       deps.sendData(['jobs'])
@@ -153,6 +155,19 @@ export function registerIpc(deps: IpcDeps): void {
       store.setOutreachState(id.parse(outreachId), z.enum(OUTREACH_STATES).parse(state))
       deps.sendData(['jobs', 'people'])
     },
+    'outreach:setDate': (outreachId, on) => {
+      const day = z.string().refine(isDay, 'Pick a date.').parse(on)
+      store.transaction(() => store.following.setDate(id.parse(outreachId), day))
+      deps.sendData(['jobs'])
+    },
+    'outreach:done': outreachId => {
+      store.transaction(() => store.following.done(id.parse(outreachId)))
+      deps.sendData(['jobs'])
+    },
+    'outreach:followUp': outreachId => {
+      store.transaction(() => store.following.followUpNow(id.parse(outreachId)))
+      deps.sendData(['jobs'])
+    },
 
     'replies:get': replyId => {
       const reply = store.replies.get(id.parse(replyId))
@@ -164,7 +179,11 @@ export function registerIpc(deps: IpcDeps): void {
       deps.sendData(['jobs', 'people', 'routine'])
     },
     'replies:dismiss': replyId => {
-      store.replies.finish(id.parse(replyId), 'dismissed')
+      store.dismissReply(id.parse(replyId))
+      deps.sendData(['jobs', 'routine'])
+    },
+    'replies:wait': replyId => {
+      store.waitWithReply(id.parse(replyId))
       deps.sendData(['jobs', 'routine'])
     },
 

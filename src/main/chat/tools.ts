@@ -49,7 +49,7 @@ const DECLINED = 'The user said no on the confirmation card. Nothing was changed
 
 /** The screens the app has, as paths `open_screen` accepts. */
 const SCREEN =
-  /^\/(|tracker(\/(new|found|applied|outreached|referred|interview|offer|closed|discarded))?|job\/\d+|company\/\d+(\/ask)?|hunt|run|runs(\/\d+)?|never-show|email(\/\d+)?|settings(\/(preferences|profile|resume|message|answers|portals(\/[a-z]+)?|accounts|gmail))?)$/
+  /^\/(|tracker(\/(new|found|applied|outreached|following|referred|interview|offer|closed|discarded))?|job\/\d+|company\/\d+(\/ask)?|hunt|run|runs(\/\d+)?|never-show|email(\/\d+)?|settings(\/(preferences|profile|resume|message|answers|portals(\/[a-z]+)?|accounts|gmail))?)$/
 
 /** A run in a few lines: where it stands and its newest steps. */
 function runBrief(run: RunState | null): unknown {
@@ -332,7 +332,7 @@ function editTools(deps: ChatToolDeps): AnyTool[] {
     ),
     defineTool(
       'set_outreach_state',
-      'Record where a referral ask stands: sent, replied, will-refer, referred, declined, or left when they no longer work there. Referred moves its job to referred. The outreach id comes from get_job or get_company.',
+      'Record where a referral ask stands: sent, replied, helping (they will refer, check or ask around), referred, declined, or left when they no longer work there. Its job moves with it: to following while someone is helping, to referred once they did. The outreach id comes from get_job or get_company.',
       { outreach_id: id, state: z.enum(OUTREACH_STATES) },
       ({ outreach_id, state }) =>
         guarded(async () => {

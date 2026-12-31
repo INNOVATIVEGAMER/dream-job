@@ -11,7 +11,7 @@ const COMPANY = `id, name, stage, linkedin_url AS linkedinUrl, website, headcoun
   never_show AS neverShow, never_why AS neverWhy, never_since AS neverSince, added`
 
 /** Furthest along wins; a closed job counts only when every open one is gone, and discarded only when nothing else is left. */
-const ORDER: Status[] = ['found', 'applied', 'outreached', 'referred', 'interview', 'offer']
+const ORDER: Status[] = ['found', 'applied', 'outreached', 'following', 'referred', 'interview', 'offer']
 
 export function furthest(statuses: Status[]): Status {
   const open = statuses.filter(status => ORDER.includes(status))

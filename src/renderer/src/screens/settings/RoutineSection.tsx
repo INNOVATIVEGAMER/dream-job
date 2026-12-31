@@ -20,7 +20,7 @@ import { nextText } from '../Routine'
 const STEP: Record<RoutineStepKey, { icon: ReactNode; does: string }> = {
   email: { icon: <EnvelopeIcon size={18} />, does: 'Newest 100' },
   accepted: { icon: <ArrowsClockwiseIcon size={18} />, does: 'Everyone with a request out' },
-  replies: { icon: <ChatCircleIcon size={18} />, does: 'Everything new on LinkedIn. Answers wait for you' },
+  replies: { icon: <ChatCircleIcon size={18} />, does: 'Everything new on LinkedIn. Replies and follow-ups wait for you' },
   referral: { icon: <ChatTextIcon size={18} />, does: `One for each who accepted, and ${MESSAGES_FROM_BEFORE} more. ${MESSAGES_PER_COMPANY} a company` },
   hunt: { icon: <MagnifyingGlassIcon size={18} />, does: 'Every board turned on' },
   apply: { icon: <PaperPlaneTiltIcon size={18} />, does: 'Every found job' },

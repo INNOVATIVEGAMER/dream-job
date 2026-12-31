@@ -1,4 +1,5 @@
 import type { FundedDetail, FundedSettings } from './funded'
+import type { NextMove } from './following'
 import type { RoutineSettings, RoutineState } from './routine'
 
 /**
@@ -70,10 +71,11 @@ export type ClaudeStatus = {
 /**
  * A job's life: found by a hunt or by you, or discarded when a hunt rules it
  * out; then applied, outreached once its first referral message goes,
- * referred when someone refers you, interview, and an end. Steps can be
+ * following up while someone there is helping and a step is still open,
+ * referred when nothing is left to do for it, interview, and an end. Steps can be
  * skipped, and rejected or dead can end a job at any stage.
  */
-export const STATUSES = ['found', 'discarded', 'applied', 'outreached', 'referred', 'interview', 'offer', 'rejected', 'dead'] as const
+export const STATUSES = ['found', 'discarded', 'applied', 'outreached', 'following', 'referred', 'interview', 'offer', 'rejected', 'dead'] as const
 export type Status = (typeof STATUSES)[number]
 
 export const STATUS_NAMES: Record<Status, string> = {
@@ -81,6 +83,7 @@ export const STATUS_NAMES: Record<Status, string> = {
   discarded: 'Discarded',
   applied: 'Applied',
   outreached: 'Outreached',
+  following: 'Following up',
   referred: 'Referred',
   interview: 'Interview',
   offer: 'Offer',
@@ -91,10 +94,10 @@ export const STATUS_NAMES: Record<Status, string> = {
 export const isStatus = (value: string): value is Status => (STATUSES as readonly string[]).includes(value)
 
 /** Past applying and still in play: referral asks and connection requests point at these. */
-export const ACTIVE_STATUSES: readonly Status[] = ['applied', 'outreached', 'referred', 'interview', 'offer']
+export const ACTIVE_STATUSES: readonly Status[] = ['applied', 'outreached', 'following', 'referred', 'interview', 'offer']
 
 /** Where a referral still helps: before an interview, applied to or not. */
-export const REFERRAL_STATUSES: readonly Status[] = ['found', 'applied', 'outreached', 'referred']
+export const REFERRAL_STATUSES: readonly Status[] = ['found', 'applied', 'outreached', 'following', 'referred']
 
 export const STAGES = ['startup', 'scaleup', 'large'] as const
 export type Stage = (typeof STAGES)[number]
@@ -264,13 +267,14 @@ export type NewJob = {
 /* ------------------------------------------------------------------ */
 
 /** The tracker's views, each a set of job statuses. All leaves out Discarded. */
-export const TRACKER_VIEWS = ['found', 'applied', 'outreached', 'referred', 'interview', 'offer', 'closed', 'discarded', 'all'] as const
+export const TRACKER_VIEWS = ['found', 'applied', 'outreached', 'following', 'referred', 'interview', 'offer', 'closed', 'discarded', 'all'] as const
 export type TrackerView = (typeof TRACKER_VIEWS)[number]
 
 export const VIEW_STATUSES: Record<TrackerView, readonly Status[]> = {
   found: ['found'],
   applied: ['applied'],
   outreached: ['outreached'],
+  following: ['following'],
   referred: ['referred'],
   interview: ['interview'],
   offer: ['offer'],
@@ -288,6 +292,7 @@ export const TRACKER_VIEW_NAMES: Record<TrackerView, string> = {
   found: 'Found',
   applied: 'Applied',
   outreached: 'Outreached',
+  following: 'Following up',
   referred: 'Referred',
   interview: 'Interview',
   offer: 'Offer',
@@ -301,7 +306,7 @@ export const TRACKER_VIEW_NAMES: Record<TrackerView, string> = {
  * applied to that haven't reached an interview. A closed posting kills a
  * found job, but only gets a note on one already applied to.
  */
-export const CHECK_STATUSES: readonly Status[] = ['found', 'applied', 'outreached', 'referred']
+export const CHECK_STATUSES: readonly Status[] = ['found', 'applied', 'outreached', 'following', 'referred']
 
 export type Company = {
   id: number
@@ -401,11 +406,15 @@ export type Person = {
 /** Where a person works: one row per person and company. A move adds one; leaving closes it. */
 export type Position = { personId: number; companyId: number; current: boolean }
 
-/** Where a referral ask stands: a routine sets it from what they reply, and you can change it. `left` is someone who no longer works there. */
-export const OUTREACH_STATES = ['sent', 'replied', 'will-refer', 'referred', 'declined', 'left'] as const
+/**
+ * Where a referral ask stands: a routine sets it from what they reply, and you
+ * can change it. `helping` is someone who will refer you, check or ask around;
+ * `left` is someone who no longer works there.
+ */
+export const OUTREACH_STATES = ['sent', 'replied', 'helping', 'referred', 'declined', 'left'] as const
 export type OutreachState = (typeof OUTREACH_STATES)[number]
 
-export const OUTREACH_STATE_NAMES: Record<OutreachState, string> = { sent: 'Sent', replied: 'Replied', 'will-refer': 'Will refer', referred: 'Referred', declined: 'Declined', left: 'Left' }
+export const OUTREACH_STATE_NAMES: Record<OutreachState, string> = { sent: 'Sent', replied: 'Replied', helping: 'Helping', referred: 'Referred', declined: 'Declined', left: 'Left' }
 
 /**
  * What came of a referral that has a link of its own to apply through: `new`
@@ -446,6 +455,10 @@ export type Outreach = {
   resume: boolean
   state: OutreachState
   sent: string
+  /** What is open with them; null when nothing is. */
+  next: NextMove | null
+  /** Follow-ups sent since they last wrote. */
+  followUps: number
 }
 
 /** An ask as a job's page lists it, with the person it went to. */
@@ -458,12 +471,12 @@ export type ChatMessage = { by: 'you' | 'them'; at: string; text: string }
  * What a conversation on LinkedIn came to: an answer from someone asked for a
  * referral, a job someone offers, a scam, or nothing about jobs.
  */
-export const MEANINGS = ['referred', 'will-refer', 'replied', 'filled', 'declined', 'left', 'opportunity', 'scam', 'other'] as const
+export const MEANINGS = ['referred', 'helping', 'replied', 'filled', 'declined', 'left', 'opportunity', 'scam', 'other'] as const
 export type Meaning = (typeof MEANINGS)[number]
 
 export const MEANING_NAMES: Record<Meaning, string> = {
   referred: 'Referred',
-  'will-refer': 'Will refer',
+  helping: 'Helping',
   replied: 'Replied',
   filled: 'Position filled',
   declined: 'Declined',
@@ -496,8 +509,8 @@ export type Conversation = {
 /** Where a conversation opens on LinkedIn. */
 export const threadLink = (thread: string): string => `https://www.linkedin.com/messaging/thread/${encodeURIComponent(thread)}/`
 
-/** `question` answers what someone asked; `referral` asks them to put their referral on the application the site already has. */
-export const REPLY_KINDS = ['question', 'referral'] as const
+/** `question` answers what someone asked; `referral` asks them to put their referral on the application the site already has; `follow-up` asks someone who has gone quiet. */
+export const REPLY_KINDS = ['question', 'referral', 'follow-up'] as const
 export type ReplyKind = (typeof REPLY_KINDS)[number]
 
 /** An answer written for the user, waiting for them to send it. */
@@ -515,6 +528,10 @@ export type Reply = {
   resume: boolean
   at: string
   runId: number | null
+  /** For a follow-up: the ask it is about, when it was due, and how many went before it. */
+  askId: number | null
+  due: string | null
+  followUps: number
 }
 
 /** What a draft leaves for the user to fill in: words in square brackets, such as "[expected pay]". */
@@ -1040,7 +1057,7 @@ export type RunState = {
 
 export type NeedsYou = {
   id: string
-  icon: 'sign-in' | 'users' | 'chat' | 'reply' | 'hand' | 'warning' | 'envelope'
+  icon: 'sign-in' | 'users' | 'chat' | 'reply' | 'clock' | 'hand' | 'warning' | 'envelope'
   title: string
   body: string
   action: { label: string; to: string }

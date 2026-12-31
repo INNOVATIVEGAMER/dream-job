@@ -323,8 +323,8 @@ function outcomeOf({ conversation, job, reply }: ReadReply): { label: string; va
   switch (meaning) {
     case 'referred':
       return { label: MEANING_NAMES.referred, variant: 'success', does: 'Applies through their link once an email brings it' }
-    case 'will-refer':
-      return { label: MEANING_NAMES['will-refer'], variant: 'information', does: note }
+    case 'helping':
+      return { label: MEANING_NAMES.helping, variant: 'information', does: note }
     case 'filled':
       return { label: MEANING_NAMES.filled, variant: 'secondary', does: 'Nobody else is asked about it' }
     case 'declined':

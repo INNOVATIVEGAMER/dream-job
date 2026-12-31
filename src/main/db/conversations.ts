@@ -97,6 +97,16 @@ export class Conversations {
     return this.list('v.person_id = ?', [personId])[0] ?? null
   }
 
+  /** Whether anyone there said a job is filled, closed or on hold. */
+  isCalledClosed(jobId: number): boolean {
+    return !!this.db.prepare("SELECT 1 FROM conversations WHERE job_id = ? AND meaning = 'filled'").get(jobId)
+  }
+
+  /** When someone last wrote, or null when they have not. */
+  lastFrom(personId: number): string | null {
+    return this.withPerson(personId)?.messages.filter(message => message.by === 'them').at(-1)?.at || null
+  }
+
   /** Those a run read, in the order it did. */
   ofRun(runId: number): Conversation[] {
     return this.list('v.run_id = ?', [runId]).reverse()
@@ -116,8 +126,8 @@ export class Conversations {
 type ReplyRow = Omit<Reply, 'resume'> & { resume: number }
 
 const REPLY = `r.id, r.kind, r.person_id AS personId, r.job_id AS jobId, r.conversation_id AS conversationId, COALESCE(p.name, v.name) AS name,
-  COALESCE(NULLIF(v.headline, ''), p.headline, '') AS headline, COALESCE(p.profile_url, v.profile_url) AS profileUrl, r.draft, r.resume, r.at, r.run_id AS runId`
-const REPLY_FROM = 'replies r LEFT JOIN people p ON p.id = r.person_id LEFT JOIN conversations v ON v.id = r.conversation_id'
+  COALESCE(NULLIF(v.headline, ''), p.headline, '') AS headline, COALESCE(p.profile_url, v.profile_url) AS profileUrl, r.draft, r.resume, r.at, r.run_id AS runId, o.id AS askId, o.next_on AS due, COALESCE(o.follow_ups, 0) AS followUps`
+const REPLY_FROM = 'replies r LEFT JOIN people p ON p.id = r.person_id LEFT JOIN conversations v ON v.id = r.conversation_id LEFT JOIN outreach o ON o.person_id = r.person_id AND o.job_id = r.job_id'
 
 /**
  * Answers written for the user and not sent yet: only they send one. A
@@ -137,7 +147,23 @@ export class Replies {
 
   /** Forgets an answer that waited for someone: they wrote again, or the user answered on LinkedIn. */
   drop(kind: ReplyKind, of: { personId: number | null; conversationId: number | null }): void {
-    this.db.prepare("UPDATE replies SET state = 'dropped', done = ? WHERE state = 'waiting' AND kind = ? AND (person_id = ? OR conversation_id = ?)").run(now(), kind, of.personId, of.conversationId)
+    this.db.prepare("UPDATE replies SET state = 'dropped', done = ? WHERE state IN ('waiting', 'later') AND kind = ? AND (person_id = ? OR conversation_id = ?)").run(now(), kind, of.personId, of.conversationId)
+  }
+
+  /** Puts a follow-up aside until it is due again. */
+  putAside(personId: number): void {
+    this.db.prepare("UPDATE replies SET state = 'later' WHERE state = 'waiting' AND kind = 'follow-up' AND person_id = ?").run(personId)
+  }
+
+  /** Brings back a follow-up put aside. False when there is none. */
+  bringBack(personId: number): boolean {
+    const result = this.db.prepare("UPDATE replies SET state = 'waiting', at = ? WHERE state = 'later' AND kind = 'follow-up' AND person_id = ?").run(now(), personId)
+    return Number(result.changes) > 0
+  }
+
+  /** Whether an answer waits for the user to send it to someone. */
+  isWaiting(personId: number): boolean {
+    return !!this.db.prepare("SELECT 1 FROM replies WHERE state = 'waiting' AND person_id = ?").get(personId)
   }
 
   private list(where: string, params: SQLInputValue[]): Reply[] {

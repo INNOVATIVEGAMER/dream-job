@@ -1,4 +1,5 @@
 import type { LeftJob, RoutineDetail, RoutineSettings, SiteAccount, WakeState } from './routine'
+import type { FollowedJob, NextStep } from './following'
 import type { FundedList, FundedMessageRow, FundedQuery, FundedRun, FundedSettings, FundingHuntOptions, MessageEdit } from './funded'
 import type {
   Activity,
@@ -65,6 +66,8 @@ export type JobDetail = {
   conversations: Conversation[]
   /** Answers written for the user, waiting for them to send. */
   replies: Reply[]
+  /** What is still open with the people helping, the most pressing first. */
+  steps: NextStep[]
 }
 
 /** A past run: its line in history, every step, and, when its sessions were saved, the run as its screen showed it. */
@@ -116,6 +119,8 @@ export type JobAppApi = {
     /** The tracker, company first: each company with its jobs in the view. */
     companies: (query: CompanyQuery) => Promise<CompanyList>
     get: (id: number) => Promise<JobDetail | null>
+    /** The jobs someone is helping with, each with what is still open on it. */
+    following: () => Promise<FollowedJob[]>
     setStatus: (id: number, status: string) => Promise<void>
     setNotes: (id: number, notes: string) => Promise<void>
     setWorkMode: (id: number, workMode: WorkMode) => Promise<void>
@@ -143,6 +148,12 @@ export type JobAppApi = {
   outreach: {
     /** Where a referral ask stands: you set it. */
     setState: (id: number, state: OutreachState) => Promise<void>
+    /** The day a follow-up to someone is due, YYYY-MM-DD: it stands until they write again. */
+    setDate: (id: number, on: string) => Promise<void>
+    /** You did what someone asked of you: now it is their move. */
+    done: (id: number) => Promise<void>
+    /** Writes a follow-up to someone for you to send, before it is due. */
+    followUp: (id: number) => Promise<void>
   }
   replies: {
     /** One answer waiting for you, with the conversation it is for. Null once it was sent or dismissed. */
@@ -152,6 +163,8 @@ export type JobAppApi = {
     /** Sends it on LinkedIn, word for word. */
     send: (id: number, text: string) => Promise<void>
     dismiss: (id: number) => Promise<void>
+    /** Puts a follow-up aside for some days: it comes back then. */
+    wait: (id: number) => Promise<void>
   }
   funded: {
     /** Funded startups at one stage; the Sent and Replied stages also list each message that went. */
@@ -305,6 +318,7 @@ export const CHANNELS = [
   'home',
   'tracker:companies',
   'tracker:get',
+  'tracker:following',
   'tracker:setStatus',
   'tracker:setNotes',
   'tracker:setWorkMode',
@@ -322,10 +336,14 @@ export const CHANNELS = [
   'companies:neverShown',
   'companies:addNeverShow',
   'outreach:setState',
+  'outreach:setDate',
+  'outreach:done',
+  'outreach:followUp',
   'replies:get',
   'replies:save',
   'replies:send',
   'replies:dismiss',
+  'replies:wait',
   'funded:list',
   'funded:setStage',
   'funded:setStarred',

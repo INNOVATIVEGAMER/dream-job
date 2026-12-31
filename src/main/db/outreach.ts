@@ -1,16 +1,23 @@
 import type { DatabaseSync } from 'node:sqlite'
 
+import { DATE_SOURCES } from '../../shared/following'
+import type { NextMove } from '../../shared/following'
 import { OUTREACH_STATES } from '../../shared/types'
 import type { JobOutreach, Outreach, OutreachState } from '../../shared/types'
 import { now } from './database'
 
-const COLUMNS = 'o.id, o.job_id AS jobId, o.person_id AS personId, o.message, o.resume, o.state, o.sent'
+const COLUMNS = `o.id, o.job_id AS jobId, o.person_id AS personId, o.message, o.resume, o.state, o.sent, o.follow_ups AS followUps,
+  o.next_who AS nextWho, o.next_text AS nextText, o.next_on AS nextOn, o.next_from AS nextFrom, o.next_quote AS nextQuote`
 
 export const isOutreachState = (value: string): value is OutreachState => (OUTREACH_STATES as readonly string[]).includes(value)
 
-const toOutreach = (row: unknown): Outreach => {
-  const value = row as Omit<Outreach, 'resume'> & { resume: number }
-  return { ...value, resume: Boolean(value.resume) }
+type Row = Omit<Outreach, 'resume' | 'next'> & { resume: number; nextWho: string | null; nextText: string | null; nextOn: string | null; nextFrom: string | null; nextQuote: string | null }
+
+function toOutreach(row: unknown): Outreach {
+  const { nextWho, nextText, nextOn, nextFrom, nextQuote, ...rest } = row as Row
+  const next: NextMove | null =
+    nextWho === 'you' || nextWho === 'them' ? { who: nextWho, text: nextText ?? '', on: nextOn, from: DATE_SOURCES.find(one => one === nextFrom) ?? null, quote: nextQuote } : null
+  return { ...rest, resume: Boolean(rest.resume), next }
 }
 
 /**
@@ -63,6 +70,18 @@ export class OutreachStore {
     if (Number(result.changes) !== 1) throw new Error(`no outreach with id ${id}`)
   }
 
+  /** What is open with someone, or null for nothing. `followUps` starts the count anew, or carries it on. */
+  setNext(id: number, next: NextMove | null, followUps = 0): void {
+    this.db
+      .prepare('UPDATE outreach SET next_who = ?, next_text = ?, next_on = ?, next_from = ?, next_quote = ?, follow_ups = ? WHERE id = ?')
+      .run(next?.who ?? null, next?.text ?? null, next?.on ?? null, next?.from ?? null, next?.quote ?? null, next ? followUps : 0, id)
+  }
+
+  /** Everyone with something open. */
+  open(): Outreach[] {
+    return this.db.prepare(`SELECT ${COLUMNS} FROM outreach o WHERE o.next_who IS NOT NULL ORDER BY o.next_on, o.id`).all().map(toOutreach)
+  }
+
   /** Who was asked about a job, with whether each still works at its company. */
   forJob(jobId: number): JobOutreach[] {
     return this.db
@@ -73,8 +92,8 @@ export class OutreachStore {
       )
       .all(jobId)
       .map(row => {
-        const value = row as Omit<JobOutreach, 'resume' | 'current'> & { resume: number; current: number }
-        return { ...value, resume: Boolean(value.resume), current: Boolean(value.current) }
+        const { name, headline, profileUrl, current } = row as Pick<JobOutreach, 'name' | 'headline' | 'profileUrl'> & { current: number }
+        return { ...toOutreach(row), name, headline, profileUrl, current: Boolean(current) }
       })
   }
 

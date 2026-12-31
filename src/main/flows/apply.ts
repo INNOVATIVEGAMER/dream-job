@@ -272,7 +272,6 @@ function keep(store: Store, row: Job, referral: Referral | null, record: ApplyRe
     else store.jobs.appendNote(row.id, noteOf(record, referral, summary))
     if (referral) {
       store.settleReferral(row.id, 'applied', summary, runId)
-      if (row.status !== 'referred') store.jobs.setStatus(row.id, 'referred', { runId, text: `Referred by ${referral.name || 'someone there'}` })
     }
     store.routine.clear(row.id)
     store.applications.add({ jobId: row.id, runId, lane, route: sent.route, byUser: sent.byUser, referredBy: referral ? referral.name : null, form: sent.form })
@@ -313,9 +312,10 @@ function finish(store: Store, row: Job, referral: Referral | null, record: Apply
   if (referral) {
     if (answer.outcome === 'already-applied') {
       store.transaction(() => {
+        // Applied to before this run, which sent nothing: it is not one of the run's own.
+        if (row.status === 'found') store.jobs.setStatus(row.id, 'applied', { text: 'Already applied to' })
         store.settleReferral(row.id, 'refused', answer.summary, ctx.runId)
         store.jobs.appendNote(row.id, `${row.company} already had an application, so it did not take the one with ${referral.name ? `${referral.name}'s` : 'the'} referral. ${answer.summary}`)
-        if (row.status !== 'referred') store.jobs.setStatus(row.id, 'referred', { runId: ctx.runId, text: `Referred by ${referral.name || 'someone there'}` })
         store.routine.clear(row.id)
       })
       return `${row.company} already has your application: the referral is not on it yet.`

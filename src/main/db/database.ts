@@ -597,6 +597,17 @@ const MIGRATIONS: Migration[] = [
       );
       CREATE INDEX replies_state ON replies (state);
     `),
+
+  // What is open with someone who is helping, whose move it is, and when a follow-up is due. "Will refer" becomes helping.
+  db => {
+    addColumns(db, 'outreach', { next_who: 'TEXT', next_text: 'TEXT', next_on: 'TEXT', next_from: 'TEXT', next_quote: 'TEXT', follow_ups: 'INTEGER NOT NULL DEFAULT 0' })
+    db.exec(`
+      UPDATE outreach SET state = 'helping' WHERE state = 'will-refer';
+      UPDATE conversations SET meaning = 'helping' WHERE meaning = 'will-refer';
+      UPDATE activity SET to_state = 'helping' WHERE kind = 'outreach' AND to_state = 'will-refer';
+      UPDATE activity SET from_state = 'helping' WHERE kind = 'outreach' AND from_state = 'will-refer';
+    `)
+  },
 ]
 
 type StepRow = { id: number; at: string; kind: string; text: string }

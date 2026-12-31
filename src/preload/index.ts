@@ -33,6 +33,7 @@ const api: JobAppApi = {
   tracker: {
     companies: call('tracker:companies'),
     get: call('tracker:get'),
+    following: call('tracker:following'),
     setStatus: call('tracker:setStatus'),
     setNotes: call('tracker:setNotes'),
     setWorkMode: call('tracker:setWorkMode'),
@@ -54,12 +55,16 @@ const api: JobAppApi = {
   },
   outreach: {
     setState: call('outreach:setState'),
+    setDate: call('outreach:setDate'),
+    done: call('outreach:done'),
+    followUp: call('outreach:followUp'),
   },
   replies: {
     get: call('replies:get'),
     save: call('replies:save'),
     send: call('replies:send'),
     dismiss: call('replies:dismiss'),
+    wait: call('replies:wait'),
   },
   funded: {
     list: call('funded:list'),
