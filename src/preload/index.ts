@@ -34,6 +34,7 @@ const api: JobAppApi = {
     companies: call('tracker:companies'),
     get: call('tracker:get'),
     following: call('tracker:following'),
+    appliedBefore: call('tracker:appliedBefore'),
     setStatus: call('tracker:setStatus'),
     setNotes: call('tracker:setNotes'),
     setWorkMode: call('tracker:setWorkMode'),

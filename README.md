@@ -67,7 +67,7 @@ It reads what they write back on LinkedIn: who referred you, who will, who has l
 
 While someone is helping, the job sits in Following up, with what is open, whose move it is and by when. The date is the one they gave, or five days after the last message. When it passes with no word, a follow-up is written from that chat for you to send, two at most. Meanwhile nobody new there is asked about the job.
 
-When a company emails you a link because someone referred you, the app applies through that link and says who referred you. If the company already has your application, nothing is withdrawn: it writes a message asking the person to add their referral to it.
+When a company emails you a link because someone referred you, the app applies through that link and says who referred you. If the company already has your application, nothing is withdrawn: it writes a message asking the person to add their referral to it. You can say so yourself, before it tries.
 
 ## Or let it run every day.
 

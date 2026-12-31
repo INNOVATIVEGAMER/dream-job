@@ -102,6 +102,10 @@ export function registerIpc(deps: IpcDeps): void {
     'tracker:companies': query => store.trackerList(CompanyQuery.parse(query)),
     'tracker:get': (jobId): JobDetail | null => store.jobDetail(id.parse(jobId)),
     'tracker:following': () => store.following.list(),
+    'tracker:appliedBefore': jobId => {
+      store.appliedBefore(id.parse(jobId))
+      deps.sendData(['jobs', 'people', 'routine'])
+    },
     'tracker:setStatus': (jobId, status) => {
       store.jobs.setStatus(id.parse(jobId), z.enum(STATUSES).parse(status))
       deps.sendData(['jobs'])

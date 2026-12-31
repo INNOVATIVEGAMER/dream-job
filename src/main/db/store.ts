@@ -5,11 +5,12 @@ import { dueAfter } from '../../shared/following'
 import type { NextMove, NextStep } from '../../shared/following'
 import { cleanLink } from '../../shared/links'
 import { askBlock, experienceFit, experienceMonths } from '../../shared/profile'
-import { addReferralText, isSameName, isUndisclosed } from '../../shared/referral'
+import { addReferralText, APPLIED_BEFORE, isSameName, isUndisclosed } from '../../shared/referral'
 import { nextRoutine } from '../../shared/routine'
 import type { ReadReply } from '../../shared/routine'
 import { ACTIVE_STATUSES, EMPLOYERS, EXPERIENCE_FITS, SOURCES, STAGES, TRACKER_VIEWS, VIEW_STATUSES, WORK_MODES } from '../../shared/types'
 import type {
+  Application,
   CompanyDetail,
   CompanyList,
   CompanyPerson,
@@ -445,7 +446,7 @@ export class Store {
     const whose = referral.name ? `${referral.name}'s` : 'the'
     const said = {
       applied: `Applied through ${whose} referral link`,
-      refused: `${job.company} already had your application, so it did not take the one with ${whose} referral`,
+      refused: note === APPLIED_BEFORE ? `You had already applied, so ${whose} referral has to go on that application` : `${job.company} already had your application, so it did not take the one with ${whose} referral`,
       closed: `${referral.name ? `${referral.name}'s` : 'The'} referral link says the job is closed`,
     }
     this.referrals.settle(jobId, state, note)
@@ -455,15 +456,43 @@ export class Store {
       const ask = this.outreach.find(jobId, referral.personId)
       if (ask) this.outreach.setState(ask.id, 'helping')
       const applied = this.appliedOn(jobId)
-      const draft = addReferralText({ name: referral.name, company: job.company, applied: applied ? dayText(applied) : null, email: this.settings.ownEmail(), reqId: job.reqId })
+      const draft = addReferralText({
+        name: referral.name,
+        company: job.company,
+        role: job.role,
+        reqId: job.reqId,
+        me: this.settings.profile().name.trim(),
+        email: this.appliedAs(jobId),
+        applied: applied ? { day: dayText(applied), date: new Date(applied).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) } : null,
+        isRefused: note !== APPLIED_BEFORE,
+      })
       this.replies.add({ kind: 'referral', personId: referral.personId, jobId, conversationId: this.conversations.withPerson(referral.personId)?.id ?? null, draft, resume: false }, runId)
     }
     this.following.settle(jobId, { runId })
   }
 
+  /** The user applied before the referral came: it has to go on that application, and whoever gave it is asked to put it there. */
+  appliedBefore(jobId: number): void {
+    this.transaction(() => {
+      if (!this.referrals.open(jobId) || !this.appliedOn(jobId)) throw new Error('There is no earlier application, or its referral was used already.')
+      this.settleReferral(jobId, 'refused', APPLIED_BEFORE, null)
+      this.routine.clearTry(jobId)
+    })
+  }
+
+  /** The application that went out first, before any referral. */
+  private firstSent(jobId: number): Application | undefined {
+    return this.applications.forJob(jobId).reverse().find(application => application.referredBy === null)
+  }
+
+  /** The email address a job was first applied to with: as its form had it, or the user's own. */
+  private appliedAs(jobId: number): string | null {
+    return this.firstSent(jobId)?.fields.find(field => /\be-?mail\b/i.test(field.label) && /^\S+@\S+\.\S+$/.test(field.value.trim()))?.value.trim() ?? this.settings.ownEmail()
+  }
+
   /** When a job was first applied to, before any referral: from its application, or its history when that was not kept. */
   private appliedOn(jobId: number): string | null {
-    const first = this.applications.forJob(jobId).reverse().find(application => application.referredBy === null)?.sent
+    const first = this.firstSent(jobId)?.sent
     return first ?? this.activity.forJob(jobId).reverse().find(row => row.kind === 'status' && row.toState === 'applied')?.at ?? null
   }
 

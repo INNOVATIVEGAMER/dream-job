@@ -2,7 +2,7 @@ import type { JSX, ReactNode } from 'react'
 
 import { ArrowSquareOutIcon, CheckCircleIcon, PaperPlaneTiltIcon, UserCheckIcon, WarningIcon, XCircleIcon } from '@phosphor-icons/react'
 
-import { firstName } from '../../../../shared/referral'
+import { APPLIED_BEFORE, firstName } from '../../../../shared/referral'
 import { REFERRAL_STATUSES } from '../../../../shared/types'
 import type { Job, Referral } from '../../../../shared/types'
 import { api } from '../../lib/api'
@@ -45,8 +45,8 @@ function lookOf(referral: Referral, company: string, applied: string | null, isN
       return {
         icon: <WarningIcon size={16} className="nx:text-warning-subtle-foreground" />,
         title: `${company} already has your application`,
-        detail: `${applied ? `It was sent ${day(applied)}, and the` : 'The'} site takes only one. ${name ? `${firstName(name)}'s` : 'The'} referral is not on it yet`,
-        foot: `Tried ${whenIn(tried)}. Nothing was withdrawn`,
+        detail: `${note === APPLIED_BEFORE ? (applied ? `It was sent ${day(applied)}.` : '') : `${applied ? `It was sent ${day(applied)}, and the` : 'The'} site takes only one.`} ${name ? `${firstName(name)}'s` : 'The'} referral is not on it yet`.trim(),
+        foot: note === APPLIED_BEFORE ? 'Nothing was withdrawn' : `Tried ${whenIn(tried)}. Nothing was withdrawn`,
       }
     case 'closed':
       return { icon: <XCircleIcon size={16} className="nx:text-muted-foreground" />, title: 'The job has closed', detail: `${name ? `${firstName(name)}'s` : 'The'} link no longer takes applications`, foot: `Tried ${whenIn(tried)}` }
@@ -75,7 +75,7 @@ export function ReferralSection({ referral, job, applied, onApply }: { referral:
   const isBusy = status?.run?.status === 'running' || status?.run?.status === 'waiting' || status?.routine?.status === 'running'
   const isOpen = referral.state === 'new' && REFERRAL_STATUSES.includes(job.status)
   const { icon, title, detail, foot } = lookOf(referral, job.company, applied, isOpen)
-  const { email, link } = referral
+  const { email, link, name, personId } = referral
   return (
     <Group title="Referral">
       <div className="nx:flex nx:flex-col nx:gap-3 nx:p-4 nx:rounded-md nx:border-default nx:border-border-default nx:bg-container">
@@ -103,6 +103,11 @@ export function ReferralSection({ referral, job, applied, onApply }: { referral:
           {email && (
             <Button variant="ghost" size="sm" onClick={() => openLink(email.link)}>
               Open email
+            </Button>
+          )}
+          {isOpen && applied && (
+            <Button variant="ghost" size="sm" disabled={isBusy} onClick={() => void attempt(() => api.tracker.appliedBefore(job.id), personId ? `A message to ${firstName(name)} is ready` : 'Noted')}>
+              I already applied
             </Button>
           )}
           {isOpen ? (

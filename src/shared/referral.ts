@@ -42,13 +42,26 @@ export const isUndisclosed = (companyName: string): boolean => /^Undisclosed \(v
 /** Why nobody at an undisclosed company is reached, in one line for the screens and refusals. */
 export const UNDISCLOSED_WHY = "A recruiting firm posted this for a client it doesn't name, so there's nobody at the company hiring to reach"
 
-/** What to say to someone whose referral the site did not take, since it already had an application: it can still go on that one. */
-export function addReferralText(of: { name: string; company: string; applied: string | null; email: string | null; reqId: string | null }): string {
-  const where = [of.email ? `It is under ${of.email}` : '', of.reqId ? `${of.email ? 'job' : 'It is for job'} ${of.reqId}` : ''].filter(Boolean).join(', ')
-  return [
-    `Hi ${firstName(of.name)}, thank you again for the referral! ${of.company}'s site says it already has my application${of.applied ? ` from ${of.applied}` : ''}, so it won't take the new one.`,
-    `Could you ask HR to add your referral to that application?${where ? ` ${where}.` : ''}`,
-  ].join('\n\n')
+/** Kept with a referral the user said has to go on the application they had sent already. */
+export const APPLIED_BEFORE = 'You had already applied'
+
+/**
+ * What to say to someone whose referral has to go on the application the
+ * company already has, with what they need to find it. `isRefused`: the site
+ * would not take a second one; otherwise the user said they had applied.
+ */
+export function addReferralText(of: { name: string; company: string; role: string; reqId: string | null; me: string; email: string | null; applied: { day: string; date: string } | null; isRefused: boolean }): string {
+  const details = [
+    ['Name', of.me],
+    ['Email', of.email],
+    ['Role', of.role],
+    ['Job ID', of.reqId],
+    ['Applied', of.applied?.date],
+  ].flatMap(([label, value]) => (value ? [`${label}: ${value}`] : []))
+  const why = of.isRefused
+    ? `${of.company}'s site says it already has my application${of.applied ? ` from ${of.applied.day}` : ''}, so it won't take a new one.`
+    : `I had already applied for this role at ${of.company}${of.applied ? ` on ${of.applied.day}` : ''}, before the referral.`
+  return [`Hi ${firstName(of.name)}, thank you again for the referral! ${why}`, 'Could you attach your referral to that application, or ask HR to? Here are its details:', details.join('\n')].join('\n\n')
 }
 
 /** A name's words in small letters, without titles in brackets or marks. */

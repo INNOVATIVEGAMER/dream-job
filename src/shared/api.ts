@@ -120,6 +120,8 @@ export type JobAppApi = {
     /** The tracker, company first: each company with its jobs in the view. */
     companies: (query: CompanyQuery) => Promise<CompanyList>
     get: (id: number) => Promise<JobDetail | null>
+    /** You had applied before a referral came: a message asks for it to go on that application. */
+    appliedBefore: (id: number) => Promise<void>
     /** The jobs someone is helping with, each with what is still open on it. */
     following: () => Promise<FollowedJob[]>
     setStatus: (id: number, status: string) => Promise<void>
@@ -322,6 +324,7 @@ export const CHANNELS = [
   'tracker:companies',
   'tracker:get',
   'tracker:following',
+  'tracker:appliedBefore',
   'tracker:setStatus',
   'tracker:setNotes',
   'tracker:setWorkMode',
