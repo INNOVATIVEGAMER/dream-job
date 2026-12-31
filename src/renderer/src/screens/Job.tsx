@@ -108,7 +108,7 @@ export function JobScreen({ id }: { id: number }): JSX.Element {
     )
   }
 
-  const { company, people, outreach, activity, companyJobs, applications, applied, logins, referral, conversations, replies } = detail.data
+  const { company, people, outreach, activity, companyJobs, applications, applied, logins, referral, conversations, replies, steps } = detail.data
   // Sites signed in to for an application that has not gone out, each as it was last time.
   const sentIn = new Set(applications.map(application => application.runId))
   const sentHosts = new Set(logins.filter(login => sentIn.has(login.runId)).map(login => login.host))
@@ -237,7 +237,7 @@ export function JobScreen({ id }: { id: number }): JSX.Element {
                     No one asked yet. At {company.name}: {peopleLine(people)}.
                   </span>
                 ) : (
-                  <OutreachTable outreach={outreach} conversations={conversations} replies={replies} />
+                  <OutreachTable job={job} steps={steps} outreach={outreach} conversations={conversations} replies={replies} />
                 )}
               </Group>
             ) : (

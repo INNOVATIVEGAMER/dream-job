@@ -65,6 +65,8 @@ Blank connection requests to up to 10 new people per company, never with a note:
 
 It reads what they write back on LinkedIn: who referred you, who will, who has left, and whether the job is filled. When someone asks you something, a reply is written from your saved answers and waits on the job's page: you change it if you like, and press Send. A job a recruiter offers goes through the same checks as one a hunt finds. Scams are marked, and never answered.
 
+While someone is helping, the job sits in Following up, with what is open, whose move it is and by when. The date is the one they gave, or five days after the last message. When it passes with no word, a follow-up is written from that chat for you to send, two at most. Meanwhile nobody new there is asked about the job.
+
 When a company emails you a link because someone referred you, the app applies through that link and says who referred you. If the company already has your application, nothing is withdrawn: it writes a message asking the person to add their referral to it.
 
 ## Or let it run every day.
@@ -101,7 +103,7 @@ Cmd J opens a chat on any screen. It reads your tracker, changes statuses and no
 
 - Applications go out without a review: starting an apply run, or turning on the daily routine, is your go-ahead. Stop a run, or discard one job in it, at any time.
 - It never solves a CAPTCHA, never enters payment details or an ID, never types your own passwords, and never guesses an answer about you. A job that needs one of these is left for you.
-- Claude writes to people in three ways only: your saved referral message, word for word; replies on LinkedIn, which go only when you press Send; and emails to people at funded startups, each one read and approved by you first.
+- Claude writes to people in three ways only: your saved referral message, word for word; replies and follow-ups on LinkedIn, which go only when you press Send; and emails to people at funded startups, each one read and approved by you first.
 - Reading a conversation on LinkedIn marks it as read there. A chat that is not about a job is not kept.
 - Sending from Gmail is off until you turn it on. Until then the app fills in each approved email and you press Send.
 

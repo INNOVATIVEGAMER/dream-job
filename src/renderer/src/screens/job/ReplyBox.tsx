@@ -3,11 +3,13 @@ import type { JSX } from 'react'
 
 import { PaperPlaneTiltIcon } from '@phosphor-icons/react'
 
+import { FOLLOW_UP_DAYS, MOST_FOLLOW_UPS } from '../../../../shared/following'
 import { firstName } from '../../../../shared/referral'
 import { blanksIn } from '../../../../shared/types'
 import type { ChatMessage, Conversation, Reply } from '../../../../shared/types'
 import { api } from '../../lib/api'
 import { initials, when } from '../../lib/format'
+import { dueText } from '../../lib/steps'
 import { attempt } from '../../ui/common'
 import { Avatar, AvatarFallback, Badge, Button, Spinner, Textarea } from '../../ui/nx'
 
@@ -22,8 +24,10 @@ export function ReplyBox({ reply, conversation }: { reply: Reply; conversation: 
   const [text, setText] = useState(reply.draft)
   const [isSending, setIsSending] = useState(false)
   const isAnswer = reply.kind === 'question'
-  const said = isAnswer && conversation ? lastWords(conversation.messages) : []
+  const isFollowUp = reply.kind === 'follow-up'
+  const said = reply.kind !== 'referral' && conversation ? lastWords(conversation.messages) : []
   const blanks = blanksIn(text)
+  const due = dueText(reply.due)
   const send = async (): Promise<void> => {
     setIsSending(true)
     await attempt(() => api.replies.send(reply.id, text), `Sent to ${reply.name}`)
@@ -31,7 +35,7 @@ export function ReplyBox({ reply, conversation }: { reply: Reply; conversation: 
   }
   const foot = blanks.length
     ? `Fill in ${blanks.join(' and ')} first`
-    : [isAnswer ? 'Written from your saved answers and this job' : 'Written from this job', reply.resume ? 'goes with your resume' : ''].filter(Boolean).join(', ')
+    : [isFollowUp ? [due.isLate ? due.text : '', 'written from this chat'].filter(Boolean).join(', ').replace(/^w/, 'W') : isAnswer ? 'Written from your saved answers and this job' : 'Written from this job', reply.resume ? 'goes with your resume' : ''].filter(Boolean).join(', ')
   return (
     <div className="nx:flex nx:flex-col nx:gap-3 nx:p-4 nx:rounded-md nx:border-default nx:border-border-default nx:bg-container">
       <div className="nx:flex nx:items-center nx:gap-2">
@@ -45,7 +49,7 @@ export function ReplyBox({ reply, conversation }: { reply: Reply; conversation: 
           </span>
         </div>
         <Badge variant="warning" fill="light" isCaps={false}>
-          {isAnswer ? 'Needs your reply' : 'Your turn'}
+          {isFollowUp ? 'Gone quiet' : isAnswer ? 'Needs your reply' : 'Your turn'}
         </Badge>
       </div>
       {said.map((message, i) => (
@@ -53,11 +57,11 @@ export function ReplyBox({ reply, conversation }: { reply: Reply; conversation: 
           {message.text}
         </span>
       ))}
-      {!isAnswer && <span className="nx:typography-body-default">Ask {firstName(reply.name)} to add the referral to the application you already have.</span>}
+      {reply.kind === 'referral' && <span className="nx:typography-body-default">Ask {firstName(reply.name)} to add the referral to the application you already have.</span>}
       <div className="nx:flex nx:flex-col nx:gap-1">
-        <span className="nx:typography-label-caps nx:text-muted-foreground">Reply</span>
+        <span className="nx:typography-label-caps nx:text-muted-foreground">{isFollowUp ? `Follow-up ${reply.followUps + 1} of ${MOST_FOLLOW_UPS}` : 'Reply'}</span>
         <Textarea
-          aria-label={`Reply to ${reply.name}`}
+          aria-label={`${isFollowUp ? 'Follow-up' : 'Reply'} to ${reply.name}`}
           rows={Math.min(12, Math.max(4, text.split('\n').length + 1))}
           value={text}
           disabled={isSending}
@@ -67,9 +71,15 @@ export function ReplyBox({ reply, conversation }: { reply: Reply; conversation: 
       </div>
       <div className="nx:flex nx:items-center nx:gap-2">
         <span className="nx:flex-1 nx:min-w-0 nx:typography-body-small nx:text-muted-foreground">{foot}</span>
-        <Button variant="ghost" size="sm" disabled={isSending} onClick={() => void attempt(() => api.replies.dismiss(reply.id))}>
-          Dismiss
-        </Button>
+        {isFollowUp ? (
+          <Button variant="ghost" size="sm" disabled={isSending} onClick={() => void attempt(() => api.replies.wait(reply.id), `It comes back in ${FOLLOW_UP_DAYS} days`)}>
+            Wait {FOLLOW_UP_DAYS} more days
+          </Button>
+        ) : (
+          <Button variant="ghost" size="sm" disabled={isSending} onClick={() => void attempt(() => api.replies.dismiss(reply.id))}>
+            Dismiss
+          </Button>
+        )}
         <Button size="sm" startIcon={isSending ? <Spinner /> : <PaperPlaneTiltIcon />} disabled={isSending || !text.trim() || blanks.length > 0} onClick={() => void send()}>
           {isSending ? 'Sending' : 'Send'}
         </Button>

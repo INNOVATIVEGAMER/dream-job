@@ -2,13 +2,18 @@ import type { JSX } from 'react'
 
 import { ArrowSquareOutIcon, ChatTextIcon } from '@phosphor-icons/react'
 
+import { MOST_FOLLOW_UPS } from '../../../../shared/following'
+import type { NextStep } from '../../../../shared/following'
+import { firstName } from '../../../../shared/referral'
 import { MEANING_NAMES, OUTREACH_STATE_NAMES, OUTREACH_STATES, threadLink } from '../../../../shared/types'
-import type { ChatMessage, Conversation, JobOutreach, OutreachState, Reply } from '../../../../shared/types'
+import type { ChatMessage, Conversation, Job, JobOutreach, OutreachState, Reply } from '../../../../shared/types'
 import { api } from '../../lib/api'
 import { day, initials, when, whenIn } from '../../lib/format'
+import { dueText } from '../../lib/steps'
 import { attempt, Hidden } from '../../ui/common'
 import { Choice } from '../../ui/fields'
 import { Avatar, AvatarFallback, Badge, Button, Popover, PopoverContent, PopoverTrigger, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../../ui/nx'
+import { NextSteps } from './NextSteps'
 import { ReplyBox } from './ReplyBox'
 
 const OUTREACH_OPTIONS = OUTREACH_STATES.map(state => ({ value: state, label: OUTREACH_STATE_NAMES[state] }))
@@ -29,6 +34,13 @@ function PersonCell({ name, detail, isDim }: { name: string; detail: string; isD
       </div>
     </div>
   )
+}
+
+/** Under where someone stands: when to follow up with them, or that the move is yours. */
+function Due({ ask }: { ask: JobOutreach }): JSX.Element | null {
+  if (!ask.next) return null
+  const { text, isLate } = ask.next.who === 'you' ? { text: 'Your move', isLate: true } : dueText(ask.next.on)
+  return <span className={`nx:block nx:pl-[11px] nx:typography-body-small ${isLate ? 'nx:text-warning-subtle-foreground' : 'nx:text-muted-foreground'}`}>{text}</span>
 }
 
 /** The last thing they said about it, or when they were asked. */
@@ -92,17 +104,26 @@ function ConversationButton({ name, state, ask, conversation }: { name: string; 
 }
 
 /** Who was asked about a job and what they said, with the answers that wait for the user on top. Anyone who offered it is listed after them. */
-export function OutreachTable({ outreach, conversations, replies }: { outreach: JobOutreach[]; conversations: Conversation[]; replies: Reply[] }): JSX.Element {
+export function OutreachTable({ job, outreach, conversations, replies, steps }: { job: Job; outreach: JobOutreach[]; conversations: Conversation[]; replies: Reply[]; steps: NextStep[] }): JSX.Element {
   const withPerson = new Map([...conversations].reverse().map(conversation => [conversation.personId, conversation]))
   const waiting = new Set(replies.filter(reply => reply.kind === 'question').map(reply => reply.name))
   const others = conversations.filter(conversation => !outreach.some(ask => ask.personId === conversation.personId))
   const lastOf = (conversation: Conversation | undefined, since: string | null): ChatMessage | undefined =>
     conversation?.messages.filter(message => message.by === 'them' && !(since && Date.parse(message.at) < Date.parse(since.slice(0, 10)))).at(-1)
+  // Anyone still on it, or who was and went quiet.
+  const helper = steps.find(step => step.kind === 'wait') ?? steps.find(step => step.kind === 'quiet')
+  const foot =
+    job.status !== 'following' || !helper
+      ? 'Each routine reads their replies and sets this. You can change it.'
+      : helper.kind === 'wait'
+        ? `While ${firstName(helper.name)} is helping, nobody new at ${job.company} is asked about this job.`
+        : `After ${MOST_FOLLOW_UPS} follow-ups with no answer, the job goes back to Outreached and others here are asked.`
   return (
     <div className="nx:flex nx:flex-col nx:gap-3">
       {replies.map(reply => (
         <ReplyBox key={reply.id} reply={reply} conversation={conversations.find(one => one.id === reply.conversationId) ?? null} />
       ))}
+      <NextSteps steps={steps} />
       {outreach.length + others.length > 0 && (
         <Table aria-label="Outreach for this job" density="compact">
           <TableHeader>
@@ -136,6 +157,7 @@ export function OutreachTable({ outreach, conversations, replies }: { outreach: 
                       ariaLabel={`Where the ask to ${ask.name} stands`}
                       onChange={next => void attempt(() => api.outreach.setState(ask.id, next as OutreachState))}
                     />
+                    <Due ask={ask} />
                   </TableCell>
                   <TableCell className="nx:text-end">
                     <ConversationButton name={ask.name} state={state} ask={ask} conversation={conversation ?? null} />
@@ -164,7 +186,7 @@ export function OutreachTable({ outreach, conversations, replies }: { outreach: 
           </TableBody>
         </Table>
       )}
-      {outreach.length > 0 && <span className={quiet}>Each routine reads their replies and sets this. You can change it.</span>}
+      {outreach.length > 0 && <span className={quiet}>{foot}</span>}
     </div>
   )
 }
