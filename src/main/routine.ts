@@ -254,7 +254,8 @@ export class Routine {
       const run = await this.run('email', () => flows.email({ count: EMAILS }, how))
       const moved = store.activity.forEmailRun(run.id).filter(row => row.kind === 'status' && row.fromState !== row.toState).length
       const unfinished = run.lanes.reduce((sum, lane) => sum + (lane.counts['unfinished'] ?? 0), 0)
-      return { result: `${moved ? `${plural(moved, 'job')} moved on` : 'No job moved on'}${unfinished ? `. ${plural(unfinished, 'application')} for you to finish` : ''}`, run }
+      const referrals = run.lanes.reduce((sum, lane) => sum + (lane.counts['referrals'] ?? 0), 0)
+      return { result: `${moved ? `${plural(moved, 'job')} moved on` : 'No job moved on'}${referrals ? `. ${plural(referrals, 'referral')}` : ''}${unfinished ? `. ${plural(unfinished, 'application')} for you to finish` : ''}`, run }
     },
 
     accepted: async how => {
@@ -307,19 +308,22 @@ export class Routine {
     apply: async how => {
       const { store, flows } = this.deps
       const left = new Map(store.routine.left().map(one => [one.job.id, one]))
-      const jobs = store.jobs
-        .withStatuses(['found'])
-        .filter(job => (job.link || job.portalLink) && !store.companies.get(job.companyId)?.neverShow)
+      // Referrals first: their links may expire, and they count for more.
+      const referred = store.referrals.openJobs().map(jobId => store.jobs.row(jobId)!)
+      const ids = new Set(referred.map(job => job.id))
+      const jobs = [...referred, ...store.jobs.withStatuses(['found']).filter(job => !ids.has(job.id))]
+        .filter(job => (ids.has(job.id) || job.link || job.portalLink) && !store.companies.get(job.companyId)?.neverShow)
         .filter(job => {
           const note = left.get(job.id)
-          return !note || canRetry(note)
+          return !note || canRetry(note) || (note.reason === 'unfinished' && ids.has(job.id))
         })
       if (!jobs.length) return { result: 'No found job to apply to', run: null }
       const run = await this.run('apply', () => flows.apply(jobs.map(job => job.id), how))
       // A session that broke off left no note of its own: the job is listed for the user, and tried once more.
       const noted = new Set(store.routine.left().filter(one => one.runId === run.id).map(one => one.job.id))
       for (const lane of run.lanes) {
-        if (lane.status !== 'failed' || !lane.started || lane.jobId === null || noted.has(lane.jobId) || store.jobs.row(lane.jobId)?.status !== 'found') continue
+        if (lane.status !== 'failed' || !lane.started || lane.jobId === null || noted.has(lane.jobId)) continue
+        if (store.jobs.row(lane.jobId)?.status !== 'found' && !store.referrals.open(lane.jobId)) continue
         store.routine.leave(lane.jobId, { reason: 'failed', need: lane.result ?? 'The session did not finish' }, run.id)
       }
       this.deps.onData(['jobs', 'routine'])

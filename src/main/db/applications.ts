@@ -4,7 +4,7 @@ import { answerOf } from '../../shared/form'
 import type { Application, ApplicationForm, FormField, JobLogin, LoginKind } from '../../shared/types'
 import { now } from './database'
 
-const COLUMNS = 'id, job_id AS jobId, run_id AS runId, lane, sent, route, by_user AS byUser, reviewed AS isReviewed, url, title, fields'
+const COLUMNS = 'id, job_id AS jobId, run_id AS runId, lane, sent, route, by_user AS byUser, reviewed AS isReviewed, referred_by AS referredBy, url, title, fields'
 
 type Row = Omit<Application, 'byUser' | 'isReviewed' | 'fields'> & { lane: string | null; byUser: number; isReviewed: number; fields: string }
 
@@ -33,11 +33,11 @@ export class Applications {
    * Keeps an application that went out. Each answer is saved as it went: one
    * the user set stands in for what the page held, so nothing is left pending.
    */
-  add(entry: { jobId: number; runId: number | null; lane: string | null; route: string; byUser: boolean; form: ApplicationForm | null }): number {
+  add(entry: { jobId: number; runId: number | null; lane: string | null; route: string; byUser: boolean; referredBy?: string | null; form: ApplicationForm | null }): number {
     const fields = (entry.form?.fields ?? []).map(field => ({ ...field, value: answerOf(field), isOnPage: false, isStuck: false }))
     const result = this.db
-      .prepare('INSERT INTO applications (job_id, run_id, lane, sent, route, by_user, reviewed, url, title, fields) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?)')
-      .run(entry.jobId, entry.runId, entry.lane, entry.form?.sent ?? now(), entry.route, entry.byUser ? 1 : 0, entry.form?.url ?? '', entry.form?.title ?? '', JSON.stringify(fields))
+      .prepare('INSERT INTO applications (job_id, run_id, lane, sent, route, by_user, reviewed, referred_by, url, title, fields) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)')
+      .run(entry.jobId, entry.runId, entry.lane, entry.form?.sent ?? now(), entry.route, entry.byUser ? 1 : 0, entry.referredBy ?? null, entry.form?.url ?? '', entry.form?.title ?? '', JSON.stringify(fields))
     return Number(result.lastInsertRowid)
   }
 

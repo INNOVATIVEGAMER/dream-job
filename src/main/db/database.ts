@@ -540,6 +540,25 @@ const MIGRATIONS: Migration[] = [
         UNIQUE (job_id, run_id, host)
       );
     `),
+
+  // A referral that came with a link of its own to apply through, and whose referral each application went out with.
+  db => {
+    db.exec(`
+      CREATE TABLE referrals (
+        job_id INTEGER PRIMARY KEY REFERENCES jobs (id) ON DELETE CASCADE,
+        person_id INTEGER REFERENCES people (id),
+        name TEXT NOT NULL DEFAULT '',
+        link TEXT NOT NULL,
+        apply_by TEXT,
+        email_id INTEGER REFERENCES emails (id),
+        at TEXT NOT NULL,
+        state TEXT NOT NULL DEFAULT 'new',
+        tried TEXT,
+        note TEXT NOT NULL DEFAULT ''
+      );
+    `)
+    addColumns(db, 'applications', { referred_by: 'TEXT' })
+  },
 ]
 
 type StepRow = { id: number; at: string; kind: string; text: string }

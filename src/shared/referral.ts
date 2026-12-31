@@ -42,6 +42,21 @@ export const isUndisclosed = (companyName: string): boolean => /^Undisclosed \(v
 /** Why nobody at an undisclosed company is reached, in one line for the screens and refusals. */
 export const UNDISCLOSED_WHY = "A recruiting firm posted this for a client it doesn't name, so there's nobody at the company hiring to reach"
 
+/** A name's words in small letters, without titles in brackets or marks. */
+const nameWords = (name: string): string[] =>
+  name
+    .replace(/\(.*?\)/g, ' ')
+    .toLowerCase()
+    .replace(/[^\p{L}\s]/gu, ' ')
+    .split(/\s+/)
+    .filter(Boolean)
+
+/** Whether two spellings are one name: "Karan M." is Karan Mehta. The first names are the same, and each other word of the shorter one starts a word of the longer. */
+export function isSameName(a: string, b: string): boolean {
+  const [short, long] = [nameWords(a), nameWords(b)].sort((x, y) => x.length - y.length) as [string[], string[]]
+  return short.length > 0 && short[0] === long[0] && short.slice(1).every(word => long.slice(1).some(one => one.startsWith(word) || word.startsWith(one)))
+}
+
 /** The first name a message opens with: the first real word of the name, not an initial or a title. */
 export function firstName(full: string): string {
   const words = full.replace(/\(.*?\)|,.*$/g, ' ').split(/\s+/).filter(Boolean)

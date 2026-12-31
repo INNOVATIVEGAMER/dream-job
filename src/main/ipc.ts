@@ -225,7 +225,7 @@ export function registerIpc(deps: IpcDeps): void {
     },
     'routine:showTab': jobId => deps.engine.showKept(id.parse(jobId)),
     'routine:applied': jobId => {
-      store.jobs.setStatus(id.parse(jobId), 'applied', { text: 'You finished the application left for you' })
+      store.appliedByHand(id.parse(jobId))
       deps.sendData(['jobs', 'routine'])
     },
     'routine:finished': jobId => {

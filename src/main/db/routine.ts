@@ -1,6 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite'
 
-import { ACTIVE_STATUSES } from '../../shared/types'
+import { ACTIVE_STATUSES, REFERRAL_STATUSES } from '../../shared/types'
 import type { JobRow } from '../../shared/types'
 import { LEFT_REASONS, MESSAGE_TRIES } from '../../shared/routine'
 import type { AskCompany, LeftJob, LeftNote, LeftQuestion, LeftReason, SiteAccount } from '../../shared/routine'
@@ -10,6 +10,8 @@ import { JOB_FROM, JOB_ROW, toRow } from './jobs'
 type LeftRow = { runId: number | null; at: string; reason: string; need: string; questions: string; tries: number; noteLink: string | null }
 
 const LEFT = 'l.run_id AS runId, l.at, l.reason, l.need, l.questions, l.tries, l.link AS noteLink'
+
+const listed = (statuses: readonly string[]): string => statuses.map(one => `'${one}'`).join(', ')
 
 function questionsOf(text: string): LeftQuestion[] {
   try {
@@ -43,13 +45,19 @@ export class RoutineStore {
     this.db.prepare('DELETE FROM left_jobs WHERE job_id = ?').run(jobId)
   }
 
-  /** The jobs left for the user: found ones not applied to, and applications still to be finished; every one, or those one routine left. Newest first. */
+  /** Forgets what a try at applying left, but not an application the company wants finished. */
+  clearTry(jobId: number): void {
+    this.db.prepare("DELETE FROM left_jobs WHERE job_id = ? AND reason <> 'unfinished'").run(jobId)
+  }
+
+  /** The jobs left for the user: found ones not applied to, referrals not applied through, and applications still to be finished; every one, or those one routine left. Newest first. */
   left(routineId: number | null = null): Omit<LeftJob, 'hasTab'>[] {
     const answered = this.db.prepare('SELECT 1 FROM answers WHERE question_key = ?')
     return this.db
       .prepare(
         `SELECT ${JOB_ROW}, ${LEFT} FROM left_jobs l JOIN (${JOB_FROM}) ON j.id = l.job_id
-         WHERE (j.status = 'found' OR (l.reason = 'unfinished' AND j.status IN (${ACTIVE_STATUSES.map(one => `'${one}'`).join(', ')}))) ${routineId === null ? '' : 'AND l.run_id IN (SELECT id FROM runs WHERE parent_id = ? OR id = ?)'} ORDER BY l.at DESC, j.id DESC`,
+         WHERE (j.status = 'found' OR (l.reason = 'unfinished' AND j.status IN (${listed(ACTIVE_STATUSES)}))
+           OR (j.status IN (${listed(REFERRAL_STATUSES)}) AND EXISTS (SELECT 1 FROM referrals r WHERE r.job_id = j.id AND r.state = 'new'))) ${routineId === null ? '' : 'AND l.run_id IN (SELECT id FROM runs WHERE parent_id = ? OR id = ?)'} ORDER BY l.at DESC, j.id DESC`,
       )
       .all(...(routineId === null ? [] : [routineId, routineId]))
       .map(raw => {

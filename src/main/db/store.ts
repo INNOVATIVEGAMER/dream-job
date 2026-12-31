@@ -3,7 +3,7 @@ import type { DatabaseSync, SQLInputValue } from 'node:sqlite'
 import type { CompanyEdit, JobDetail, JobEdit } from '../../shared/api'
 import { cleanLink } from '../../shared/links'
 import { askBlock, experienceFit, experienceMonths } from '../../shared/profile'
-import { isUndisclosed } from '../../shared/referral'
+import { isSameName, isUndisclosed } from '../../shared/referral'
 import { nextRoutine } from '../../shared/routine'
 import { ACTIVE_STATUSES, EMPLOYERS, EXPERIENCE_FITS, SOURCES, STAGES, TRACKER_VIEWS, VIEW_STATUSES, WORK_MODES } from '../../shared/types'
 import type {
@@ -18,6 +18,7 @@ import type {
   HomeSummary,
   JobRow,
   NeedsYou,
+  Outreach,
   OutreachState,
   PersonState,
   RunState,
@@ -33,6 +34,7 @@ import { Funded } from './funded'
 import { changeLine, JOB_FROM, JOB_ROW, Jobs, toRow } from './jobs'
 import { OutreachStore } from './outreach'
 import { People } from './people'
+import { Referrals } from './referrals'
 import { Accounts, RoutineStore } from './routine'
 import { Runs } from './runs'
 import { SettingsStore } from './settings'
@@ -55,6 +57,7 @@ export class Store {
   readonly chats: Chats
   readonly applications: Applications
   readonly logins: Logins
+  readonly referrals: Referrals
   readonly funded: Funded
   readonly routine: RoutineStore
   readonly accounts: Accounts
@@ -72,6 +75,7 @@ export class Store {
     this.chats = new Chats(db)
     this.applications = new Applications(db)
     this.logins = new Logins(db)
+    this.referrals = new Referrals(db)
     this.funded = new Funded(db, this.companies, this.activity)
     this.routine = new RoutineStore(db)
     this.accounts = new Accounts(db)
@@ -81,9 +85,13 @@ export class Store {
     return new Store(openDatabase(path))
   }
 
-  /** Runs several writes as one: all of them or none. */
+  private isWriting = false
+
+  /** Runs several writes as one: all of them or none. One inside another is part of it. */
   transaction<T>(work: () => T): T {
+    if (this.isWriting) return work()
     this.db.exec('BEGIN')
+    this.isWriting = true
     try {
       const result = work()
       this.db.exec('COMMIT')
@@ -91,6 +99,8 @@ export class Store {
     } catch (error) {
       this.db.exec('ROLLBACK')
       throw error
+    } finally {
+      this.isWriting = false
     }
   }
 
@@ -292,6 +302,7 @@ export class Store {
       outreach: this.outreach.forJob(id),
       applications: this.applications.forJob(id),
       logins: this.logins.forJob(id),
+      referral: this.referrals.get(id),
     }
   }
 
@@ -327,20 +338,85 @@ export class Store {
       const ask = this.outreach.get(id)
       if (!ask) throw new Error('That ask is no longer kept.')
       if (ask.state === state) return
+      this.moveAsk(ask, state, {}, ': set by you')
       const job = this.jobs.row(ask.jobId)
-      const person = this.people.get(ask.personId)
-      this.outreach.setState(id, state)
-      const name = person?.name ?? 'Someone'
-      const said: Record<OutreachState, string> = {
-        sent: `${name}: back to sent`,
-        replied: `${name} replied`,
-        referred: `${name} referred you`,
-        declined: `${name} declined`,
-      }
-      this.activity.add({ kind: 'outreach', jobId: ask.jobId, personId: ask.personId, companyId: job?.companyId ?? null, fromState: ask.state, toState: state, text: `${said[state]}: set by you` })
       if (state === 'referred' && job && (job.status === 'applied' || job.status === 'outreached')) {
-        this.jobs.setStatus(job.id, 'referred', { text: `Referred by ${name}` })
+        this.jobs.setStatus(job.id, 'referred', { text: `Referred by ${this.people.get(ask.personId)?.name ?? 'someone'}` })
       }
+    })
+  }
+
+  /** Moves an ask, with a line in its job's history. */
+  private moveAsk(ask: Outreach, state: OutreachState, cause: { runId?: number | null; emailId?: number | null }, ending = ''): void {
+    const name = this.people.get(ask.personId)?.name ?? 'Someone'
+    const said: Record<OutreachState, string> = {
+      sent: `${name}: back to sent`,
+      replied: `${name} replied`,
+      'will-refer': `${name} will refer you`,
+      referred: `${name} referred you`,
+      declined: `${name} declined`,
+      left: `${name} no longer works there`,
+    }
+    this.outreach.setState(ask.id, state)
+    const companyId = this.jobs.row(ask.jobId)?.companyId ?? null
+    this.activity.add({ kind: 'outreach', jobId: ask.jobId, personId: ask.personId, companyId, fromState: ask.state, toState: state, text: `${said[state]}${ending}`, ...cause })
+  }
+
+  /* ---------------------------------------------------------------- referrals */
+
+  /**
+   * Records a referral an email tells of: the ask that led to it, the link it
+   * gives to apply through, and the job moving to referred. A job not applied
+   * to yet stays found, so the next routine applies through the link. `text`
+   * is the line for its history; "" when there is one already. Answers
+   * who referred the user, and whether the link is kept to apply through.
+   */
+  recordReferral(entry: { jobId: number; name: string; link: string | null; applyBy: string | null; text: string }, cause: { runId: number | null; emailId: number | null }): { name: string; isOpen: boolean } {
+    return this.transaction(() => {
+      const job = this.jobs.row(entry.jobId)
+      if (!job) throw new Error('That job is no longer in the tracker.')
+      const asks = this.outreach.forJob(job.id)
+      // An email that names nobody is about the one who said they would, when there is only one.
+      const named = entry.name ? asks.filter(ask => isSameName(ask.name, entry.name)) : asks.filter(ask => ask.state === 'will-refer' || ask.state === 'referred')
+      const ask = named.length === 1 ? named[0]! : null
+      const known = ask || !entry.name ? [] : this.people.atCompany(job.companyId).filter(person => isSameName(person.name, entry.name))
+      const person = ask ? { id: ask.personId, name: ask.name } : known.length === 1 ? known[0]! : null
+      const name = person?.name ?? entry.name
+      if (ask && ask.state !== 'referred') this.moveAsk(ask, 'referred', cause)
+      if (entry.link && this.referrals.save({ jobId: job.id, personId: person?.id ?? null, name, link: entry.link, applyBy: entry.applyBy, emailId: cause.emailId })) {
+        // What an earlier try left was about another way in.
+        this.routine.clearTry(job.id)
+      }
+      const to = job.status === 'discarded' ? 'found' : job.status === 'found' || job.status === 'interview' || job.status === 'offer' ? job.status : 'referred'
+      if (to !== job.status) this.jobs.setStatus(job.id, to, { ...cause, text: entry.text })
+      else if (entry.text) this.activity.add({ kind: 'referral', jobId: job.id, personId: person?.id ?? null, toState: 'new', text: entry.text, ...cause })
+      return { name, isOpen: !!entry.link && this.referrals.open(job.id)?.link === entry.link }
+    })
+  }
+
+  /** What applying through a job's referral came to, with a line in its history. */
+  settleReferral(jobId: number, state: 'applied' | 'refused' | 'closed', note: string, runId: number | null): void {
+    const referral = this.referrals.get(jobId)
+    const job = this.jobs.row(jobId)
+    if (!referral || !job) return
+    const whose = referral.name ? `${referral.name}'s` : 'the'
+    const said = {
+      applied: `Applied through ${whose} referral link`,
+      refused: `${job.company} already had your application, so it did not take the one with ${whose} referral`,
+      closed: `${referral.name ? `${referral.name}'s` : 'The'} referral link says the job is closed`,
+    }
+    this.referrals.settle(jobId, state, note)
+    this.activity.add({ kind: 'referral', jobId, personId: referral.personId, toState: state, text: said[state], runId })
+  }
+
+  /** You finished an application left for you: the job is applied, or referred when it was for a referral. */
+  appliedByHand(jobId: number): void {
+    this.transaction(() => {
+      const isReferred = !!this.referrals.open(jobId)
+      if (isReferred) this.settleReferral(jobId, 'applied', 'You finished it yourself', null)
+      const status = isReferred ? 'referred' : 'applied'
+      if (this.jobs.row(jobId)?.status !== status) this.jobs.setStatus(jobId, status, { text: 'You finished the application left for you' })
+      this.routine.clear(jobId)
     })
   }
 
@@ -353,7 +429,8 @@ export class Store {
     const changes: EmailChange[] = []
     for (const row of this.activity.forEmailRun(runId)) {
       const email = row.emailId ? this.emails.get(row.emailId) : null
-      if (!email) continue
+      // An ask that moved goes with its job's own change.
+      if (!email || row.kind === 'outreach') continue
       if (row.jobId) {
         const job = this.jobs.row(row.jobId)
         const status = job?.status ?? ''
@@ -364,7 +441,8 @@ export class Store {
           targetId: row.jobId,
           title: job?.company ?? 'A job no longer kept',
           subtitle: job?.role ?? '',
-          from: row.kind === 'status' ? (row.fromState ?? status) : status,
+          // A job the email added comes from nowhere.
+          from: row.kind === 'status' ? (row.fromState ?? '') : status,
           to: row.kind === 'status' ? (row.toState ?? status) : status,
           note: row.text,
           email: email.email,
@@ -398,11 +476,26 @@ export class Store {
       if (row.undone) return
       if (row.kind === 'status' && row.jobId && row.fromState) {
         this.jobs.setStatus(row.jobId, row.fromState, { text: `Undid the move to ${row.toState ?? 'a new status'} from an email` })
+      } else if (row.kind === 'status' && row.jobId && row.toState === 'found') {
+        // The email had added it.
+        this.jobs.discard(row.jobId, 'You undid adding it', 'other', null)
       } else if (row.kind === 'connected' && row.personId && row.fromState) {
         this.people.setState(row.personId, row.fromState as PersonState, { undo: true, companyId: row.companyId })
       }
+      if (row.jobId) this.undoReferral(row.jobId, row.emailId)
       this.activity.markUndone(activityId)
     })
+  }
+
+  /** Takes back the referral an email told of: its link, unless something went through it, and the ask it moved. */
+  private undoReferral(jobId: number, emailId: number): void {
+    this.referrals.undo(jobId, emailId)
+    for (const row of this.activity.forJob(jobId)) {
+      if (row.kind !== 'outreach' || row.emailId !== emailId || row.undone || !row.personId || !row.fromState) continue
+      const ask = this.outreach.find(jobId, row.personId)
+      if (ask) this.outreach.setState(ask.id, row.fromState as OutreachState)
+      this.activity.markUndone(row.id)
+    }
   }
 
   private emailSummary(): EmailSummary {

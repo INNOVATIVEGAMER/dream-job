@@ -43,6 +43,7 @@ import {
   TableRow,
 } from '../ui/nx'
 import { AskReferralDialog } from './AskReferral'
+import { linkText, ReferralSection } from './job/Referral'
 import { SignIn, SignIns } from './job/SignIn'
 import { FormView } from './run/Form'
 
@@ -112,6 +113,7 @@ function SentApplication({ application, logins }: { application: Application; lo
         items={[
           day(application.sent),
           APPLY_ROUTE_NAMES[application.route] ?? application.route,
+          ...(application.referredBy === null ? [] : [`With ${application.referredBy ? `${application.referredBy}'s` : 'a'} referral`]),
           application.byUser ? 'You pressed submit in Chrome' : application.isReviewed ? 'Sent after your review' : 'Sent by the app',
           ...(application.runId
             ? [
@@ -162,7 +164,9 @@ export function JobScreen({ id }: { id: number }): JSX.Element {
     )
   }
 
-  const { company, people, outreach, activity, companyJobs, applications, logins } = detail.data
+  const { company, people, outreach, activity, companyJobs, applications, logins, referral } = detail.data
+  // When the user first applied, before any referral: from the application, or from history for one sent before those were kept.
+  const firstSent = [...applications].reverse().find(application => application.referredBy === null)?.sent ?? [...activity].reverse().find(row => row.kind === 'status' && row.toState === 'applied')?.at ?? null
   // Sites signed in to for an application that has not gone out, each as it was last time.
   const sentIn = new Set(applications.map(application => application.runId))
   const sentHosts = new Set(logins.filter(login => sentIn.has(login.runId)).map(login => login.host))
@@ -242,7 +246,7 @@ export function JobScreen({ id }: { id: number }): JSX.Element {
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
-          {job.status === 'found' && (
+          {job.status === 'found' && referral?.state !== 'new' && (
             <Button size="sm" startIcon={<PaperPlaneTiltIcon />} disabled={isBusy} onClick={() => void apply()}>
               Apply
             </Button>
@@ -271,6 +275,7 @@ export function JobScreen({ id }: { id: number }): JSX.Element {
                 ]}
               />
             </div>
+            {referral && <ReferralSection referral={referral} job={job} applied={firstSent} onApply={() => void apply()} />}
             {job.scoreReasons.length > 0 && (
               <Group title={`Why it scored ${job.score ?? ''}`}>
                 <ul className="nx:m-0 nx:p-0 nx:list-none nx:flex nx:flex-col">
@@ -451,6 +456,23 @@ export function JobScreen({ id }: { id: number }): JSX.Element {
                     }
                   />,
                 ],
+                ...(referral
+                  ? [
+                      [
+                        'Referral link',
+                        <button
+                          key="referral"
+                          type="button"
+                          title={referral.link}
+                          className="nx:flex nx:items-center nx:gap-1 nx:max-w-full nx:px-2 nx:bg-transparent nx:border-0 nx:cursor-pointer nx:typography-body-small nx:text-foreground"
+                          onClick={() => void attempt(() => api.chrome.openUrl(referral.link))}
+                        >
+                          <span className="nx:truncate">{linkText(referral.link)}</span>
+                          <ArrowSquareOutIcon className="nx:shrink-0" />
+                        </button>,
+                      ] as [string, JSX.Element],
+                    ]
+                  : []),
                 ['Pay', <InlineField key="pay" value={job.pay ?? ''} placeholder="Not shown" label="Pay" onSave={value => save({ field: 'pay', value })} />],
                 [
                   'Found',

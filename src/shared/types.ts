@@ -93,6 +93,9 @@ export const isStatus = (value: string): value is Status => (STATUSES as readonl
 /** Past applying and still in play: referral asks and connection requests point at these. */
 export const ACTIVE_STATUSES: readonly Status[] = ['applied', 'outreached', 'referred', 'interview', 'offer']
 
+/** Where a referral still helps: before an interview, applied to or not. */
+export const REFERRAL_STATUSES: readonly Status[] = ['found', 'applied', 'outreached', 'referred']
+
 export const STAGES = ['startup', 'scaleup', 'large'] as const
 export type Stage = (typeof STAGES)[number]
 
@@ -398,11 +401,41 @@ export type Person = {
 /** Where a person works: one row per person and company. A move adds one; leaving closes it. */
 export type Position = { personId: number; companyId: number; current: boolean }
 
-/** Where a referral ask stands. You set it; the email check leaves it alone. */
-export const OUTREACH_STATES = ['sent', 'replied', 'referred', 'declined'] as const
+/** Where a referral ask stands: a routine sets it from what they reply, and you can change it. `left` is someone who no longer works there. */
+export const OUTREACH_STATES = ['sent', 'replied', 'will-refer', 'referred', 'declined', 'left'] as const
 export type OutreachState = (typeof OUTREACH_STATES)[number]
 
-export const OUTREACH_STATE_NAMES: Record<OutreachState, string> = { sent: 'Sent', replied: 'Replied', referred: 'Referred', declined: 'Declined' }
+export const OUTREACH_STATE_NAMES: Record<OutreachState, string> = { sent: 'Sent', replied: 'Replied', 'will-refer': 'Will refer', referred: 'Referred', declined: 'Declined', left: 'Left' }
+
+/**
+ * What came of a referral that has a link of its own to apply through: `new`
+ * until an application goes through it, `refused` when the site already had
+ * one from the user, `closed` when the job no longer took any.
+ */
+export const REFERRAL_STATES = ['new', 'applied', 'refused', 'closed'] as const
+export type ReferralState = (typeof REFERRAL_STATES)[number]
+
+/** Someone referred the user for a job, and an email gave them a link to apply through. */
+export type Referral = {
+  jobId: number
+  /** Who referred them, when the app knows the person. */
+  personId: number | null
+  /** Their name as the email or the ask gives it; "" when neither does. */
+  name: string
+  /** Exactly as the email gave it: it carries the referral. */
+  link: string
+  /** YYYY-MM-DD, when the email gives a date. */
+  applyBy: string | null
+  at: string
+  state: ReferralState
+  /** When a run last applied through it, or tried to. */
+  tried: string | null
+  /** What the site said then. */
+  note: string
+  /** What is left for the user, when a run could not finish it. */
+  need: string | null
+  email: EmailRef | null
+}
 
 /** One referral message: a person at a company, asked about one of its jobs. */
 export type Outreach = {
@@ -422,7 +455,7 @@ export type JobOutreach = Outreach & { name: string; headline: string; profileUr
 /* Activity: what happened, and what caused it                         */
 /* ------------------------------------------------------------------ */
 
-export const ACTIVITY_KINDS = ['status', 'request-sent', 'connected', 'outreach', 'joined', 'left', 'note', 'edit', 'funded', 'login'] as const
+export const ACTIVITY_KINDS = ['status', 'request-sent', 'connected', 'outreach', 'joined', 'left', 'note', 'edit', 'funded', 'login', 'referral'] as const
 export type ActivityKind = (typeof ACTIVITY_KINDS)[number]
 
 /** One thing that happened to a job, a person or an outreach, with the run or email that caused it. */
@@ -784,6 +817,8 @@ export type Application = {
   byUser: boolean
   /** You read the form before it went, as every one was before runs sent them on their own. */
   isReviewed: boolean
+  /** Whose referral it went out with, "" when the email named nobody; null for one without a referral. */
+  referredBy: string | null
   url: string
   title: string
   /** Empty when there was no form, as with a profile sent in one press. */

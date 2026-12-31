@@ -332,7 +332,7 @@ function editTools(deps: ChatToolDeps): AnyTool[] {
     ),
     defineTool(
       'set_outreach_state',
-      'Record where a referral ask stands: sent, replied, referred or declined. Referred moves its job to referred. The outreach id comes from get_job or get_company.',
+      'Record where a referral ask stands: sent, replied, will-refer, referred, declined, or left when they no longer work there. Referred moves its job to referred. The outreach id comes from get_job or get_company.',
       { outreach_id: id, state: z.enum(OUTREACH_STATES) },
       ({ outreach_id, state }) =>
         guarded(async () => {

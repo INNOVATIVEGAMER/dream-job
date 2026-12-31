@@ -96,10 +96,10 @@ export class ActivityLog {
     return row.at
   }
 
-  /** Changes from one email check that still stand, for Home. */
+  /** Changes from one email check that still stand, for Home. An ask that moved goes with its job's own change. */
   standingFromRun(runId: number): number {
     const row = this.db
-      .prepare('SELECT COUNT(*) AS n FROM activity WHERE undone_at IS NULL AND email_id IN (SELECT id FROM emails WHERE run_id = ?)')
+      .prepare("SELECT COUNT(*) AS n FROM activity WHERE undone_at IS NULL AND kind <> 'outreach' AND email_id IN (SELECT id FROM emails WHERE run_id = ?)")
       .get(runId) as { n: number }
     return Number(row.n)
   }

@@ -35,6 +35,9 @@ export function when(value: string | null | undefined): string {
   return `${label} ${time(value)}`
 }
 
+/** The same inside a sentence: "today 10:42". */
+export const whenIn = (value: string | null | undefined): string => when(value).replace(/^(Today|Yesterday)/, word => word.toLowerCase())
+
 /** "1.6M", "151k" or "820". */
 export function tokens(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`

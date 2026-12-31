@@ -30,6 +30,7 @@ import type {
   PortalSettings,
   Preferences,
   Profile,
+  Referral,
   ReferralMessage,
   ResumeImport,
   ResumeInfo,
@@ -45,7 +46,7 @@ import type {
   WorkMode,
 } from './types'
 
-/** One job's page: the job, its company, its history, who was asked about it, the applications sent for it, each with its form as it went, and how each site was signed in to. */
+/** One job's page: the job, its company, its history, who was asked about it, the applications sent for it, each with its form as it went, how each site was signed in to, and a referral's own link. */
 export type JobDetail = {
   job: Job
   company: Company
@@ -55,6 +56,7 @@ export type JobDetail = {
   outreach: JobOutreach[]
   applications: Application[]
   logins: JobLogin[]
+  referral: Referral | null
 }
 
 /** A past run: its line in history, every step, and, when its sessions were saved, the run as its screen showed it. */

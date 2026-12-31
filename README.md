@@ -63,6 +63,8 @@ It finds who you know, connects with who you don't, then asks in your own words.
 
 Blank connection requests to up to 10 new people per company, never with a note: people who do the same kind of work, those who lead them, and a few recruiters. Nobody is asked until the app is sure which LinkedIn page is the company's. Once they accept, your saved referral message goes word for word to the people you pick. No ask goes out for a job more than a year past your experience, or where a recruiting firm doesn't name who is hiring.
 
+When a company emails you a link because someone referred you, the app applies through that link and says who referred you. If the company already has your application, nothing is withdrawn.
+
 ## Or let it run every day.
 
 Set a time in Settings, Daily routine, and it does the whole search on its own, without asking you.
@@ -83,7 +85,7 @@ A pipeline from Found to Offer, moved on by your Gmail.
 
 <img src=".github/assets/readme-tracker.png" alt="A job page at Referred: four people asked about it and where each ask stands, one marked Referred, and the history from the first asks to the referral">
 
-The email check reads your newest emails and moves jobs on: rejections, interviews, offers and replies. Check postings marks the ones that closed. Every ask, referral and status change is a line in the job's history. Filter by mode, size, job board, experience, and whether the employer is named.
+The email check reads your newest emails and moves jobs on: rejections, interviews, offers, referrals and replies. Check postings marks the ones that closed. Every ask, referral and status change is a line in the job's history. Filter by mode, size, job board, experience, and whether the employer is named.
 
 ## Claude beside every screen.
 

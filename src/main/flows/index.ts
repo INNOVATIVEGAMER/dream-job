@@ -42,9 +42,10 @@ export class Flows {
   }
 
   /**
-   * Applies to found jobs: one session per job, 5 at a time. Jobs that can't
-   * be applied to are left out; with none left, it says why. It never stops
-   * for the user, unless `how` says they are there for it.
+   * Applies to found jobs, and to any with a referral to apply through: one
+   * session per job, 5 at a time. Jobs that can't be applied to are left out;
+   * with none left, it says why. It never stops for the user, unless `how`
+   * says they are there for it.
    */
   async apply(jobIds: number[], how: RunHow = { isAlone: true, maxMinutes: APPLY_MINUTES }): Promise<number> {
     if (!this.store.settings.profile().name.trim()) throw new Error('Fill in your profile in Settings first.')
@@ -54,11 +55,13 @@ export class Flows {
       const row = this.store.jobs.get(id)
       const problem = !row
         ? 'That job is no longer in the tracker.'
-        : row.status !== 'found'
-          ? `${row.company} is at ${row.status}, not found: apply works on found jobs.`
-          : !row.link && !row.portalLink
-            ? `${row.company} has no link to the posting. Add one on the job, then apply.`
-            : null
+        : this.store.referrals.open(id)
+          ? null
+          : row.status !== 'found'
+            ? `${row.company} is at ${row.status}, not found: apply works on found jobs.`
+            : !row.link && !row.portalLink
+              ? `${row.company} has no link to the posting. Add one on the job, then apply.`
+              : null
       if (problem) firstProblem ??= problem
       else rows.push(row!)
     }

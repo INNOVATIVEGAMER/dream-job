@@ -4,7 +4,7 @@ import type { LeftNote } from '../../shared/routine'
 import { AT_ONCE, PORTALS } from '../../shared/types'
 import { cleanLink, isPortalLink } from '../../shared/links'
 import { experienceMonths } from '../../shared/profile'
-import type { Job, Portal } from '../../shared/types'
+import type { Job, Portal, Referral } from '../../shared/types'
 import { accountTools } from '../browser/account-tools'
 import type { LoginSeen } from '../browser/account-tools'
 import { fileInputScript } from '../browser/page-scripts'
@@ -30,6 +30,20 @@ export const APPLY_MINUTES = 25
 function portalOf(row: Job): Portal | null {
   const key = row.portal.toLowerCase()
   return (PORTALS as readonly string[]).includes(key) ? (key as Portal) : null
+}
+
+/** How to apply through a referral: the link carries it, and nothing the user sent before is touched. */
+function howToUseReferral(referral: Referral, row: Job): string[] {
+  const who = referral.name || 'an employee'
+  return [
+    `- ${referral.name || 'Someone at the company'} referred the user for this job, and the company emailed a link that carries the referral. Start with open_page on exactly this link: ${referral.link}`,
+    '- Apply only from there: never look the job up another way, since an application without the link loses the referral.',
+    `- Where the form asks how the user heard about the job, the answer is an employee referral (or the nearest choice to it), and who referred them is ${who}.${referral.name ? '' : ' Leave a field for their name empty when it is optional.'}`,
+    row.status === 'found'
+      ? ''
+      : '- The user has applied to this company before. If the site says they already applied to this job, or shows that application, stop there: never withdraw, change or replace it. Finish with "already-applied", and say what the page says about it.',
+    '- If the link does not open, or says it has expired: try once more, then hand_to_user with what "other", saying so.',
+  ].filter(Boolean)
 }
 
 function howToApply(portal: Portal | null, row: Job): string[] {
@@ -98,13 +112,13 @@ const stepRules = (isAlone: boolean): string[] => [
   '- Finish with "applied" only once the page says the application went through. If you pressed submit and the page never said so, finish with "not-applied" and say what it shows.',
 ]
 
-function system(store: Store, row: Job, resumeText: string | null, isAlone: boolean): string {
+function system(store: Store, row: Job, referral: Referral | null, resumeText: string | null, isAlone: boolean): string {
   const prefs = store.settings.preferences()
   // Years with any one skill: the user's whole experience, rounded up to a whole year.
   const months = experienceMonths(store.settings.profile())
   const skillYears = months === null ? null : Math.ceil(months / 12)
   const resume = store.settings.resume()
-  const portal = portalOf(row)
+  const portal = referral ? null : portalOf(row)
   const jobId = portal ? portalIdOf(portal, row.portalLink) : null
   return [
     'This run applies to one posting for the user, who leaves it to you. You fill the application and send it. Check every answer against what is given below before you send: nobody reads it after you.',
@@ -113,7 +127,7 @@ function system(store: Store, row: Job, resumeText: string | null, isAlone: bool
     `Company: ${row.company}`,
     `Role: ${row.role}`,
     `Portal: ${row.portal}${jobId ? `, job id ${jobId}` : ''}`,
-    `Where the application goes: ${row.link ?? 'none recorded'}`,
+    `Where the application goes: ${referral?.link ?? row.link ?? 'none recorded'}`,
     row.portalLink && row.portalLink !== row.link ? `Found on ${row.portal}: ${row.portalLink}` : '',
     row.applyRoute ? `Apply route when found: ${row.applyRoute}` : '',
     row.pay ? `Pay when found: ${row.pay}` : '',
@@ -121,7 +135,7 @@ function system(store: Store, row: Job, resumeText: string | null, isAlone: bool
     row.notes ? `Notes: ${row.notes}` : '',
     '',
     'How:',
-    ...howToApply(portal, row),
+    ...(referral ? howToUseReferral(referral, row) : howToApply(portal, row)),
     '- On a company\'s own site: fill the form with type_text, choose_option, click and upload_resume, and send it with submit_form.',
     '- Closed, or no longer taking applications: finish with outcome "closed". Already applied: finish with "already-applied".',
     '- Facts come from the saved answers, the profile and the resume below. Answer from what they say or plainly follow from, without asking:',
@@ -217,11 +231,11 @@ const ROUTE_WORDS: Record<NonNullable<ApplyRecord['sent']>['route'], string> = {
  * application, as its form; only when no form could be read off the page do
  * the notes carry what Claude said it filled.
  */
-function noteOf(record: ApplyRecord, summary: string): string {
+function noteOf(record: ApplyRecord, referral: Referral | null, summary: string): string {
   const sent = record.sent!
   const hasForm = !!sent.form?.fields.length
   return [
-    `Applied ${ROUTE_WORDS[sent.route]}${sent.byUser ? ', submitted by you' : sent.edited ? ', with your changes' : ''}. ${summary}`,
+    `Applied ${ROUTE_WORDS[sent.route]}${referral ? `, through ${referral.name ? `${referral.name}'s` : 'a'} referral` : ''}${sent.byUser ? ', submitted by you' : sent.edited ? ', with your changes' : ''}. ${summary}`,
     !hasForm && sent.written.length ? 'Written answers:' : '',
     ...(hasForm ? [] : sent.written.map(answer => `- ${answer.label}: ${answer.text}`)),
     !hasForm && sent.facts.length ? 'Facts filled:' : '',
@@ -251,12 +265,17 @@ function keepLogin(ctx: RunContext, row: Job, login: LoginSeen & { hasFailed?: b
 }
 
 /** Marks the job applied and keeps the application: its form as it went out, and the site it went to when that asked for no account. */
-function keep(store: Store, row: Job, record: ApplyRecord, summary: string, runId: number, lane: string): void {
+function keep(store: Store, row: Job, referral: Referral | null, record: ApplyRecord, summary: string, runId: number, lane: string): void {
   const sent = record.sent!
   store.transaction(() => {
-    store.jobs.markApplied(row.id, noteOf(record, summary), runId)
+    if (row.status === 'found') store.jobs.markApplied(row.id, noteOf(record, referral, summary), runId)
+    else store.jobs.appendNote(row.id, noteOf(record, referral, summary))
+    if (referral) {
+      store.settleReferral(row.id, 'applied', summary, runId)
+      if (row.status !== 'referred') store.jobs.setStatus(row.id, 'referred', { runId, text: `Referred by ${referral.name || 'someone there'}` })
+    }
     store.routine.clear(row.id)
-    store.applications.add({ jobId: row.id, runId, lane, route: sent.route, byUser: sent.byUser, form: sent.form })
+    store.applications.add({ jobId: row.id, runId, lane, route: sent.route, byUser: sent.byUser, referredBy: referral ? referral.name : null, form: sent.form })
     const host = sent.route === 'company-site' ? hostOf(sent.form?.url ?? '') : null
     if (host) store.logins.sent(row.id, runId, host)
   })
@@ -269,7 +288,7 @@ function leaveIt(store: Store, row: Job, ctx: RunContext, note: LeftNote): strin
   return `Left for you: ${note.need}`
 }
 
-function finish(store: Store, row: Job, record: ApplyRecord, answer: Answer, ctx: RunContext): string {
+function finish(store: Store, row: Job, referral: Referral | null, record: ApplyRecord, answer: Answer, ctx: RunContext): string {
   const rows = store.jobs
   // Submit was pressed, and the page never said it went: not counted as sent, and never sent again unseen.
   if (record.sent && answer.outcome === 'not-applied') {
@@ -288,8 +307,29 @@ function finish(store: Store, row: Job, record: ApplyRecord, answer: Answer, ctx
 
   // A submit the app saw go through settles it, whatever the answer says.
   if (record.sent) {
-    keep(store, row, record, answer.summary, ctx.runId, ctx.lane)
-    return `Applied to ${row.company}${record.sent.byUser ? ': you pressed submit' : ''}.`
+    keep(store, row, referral, record, answer.summary, ctx.runId, ctx.lane)
+    return `Applied to ${row.company}${referral ? ` through ${referral.name ? `${referral.name}'s` : 'the'} referral` : ''}${record.sent.byUser ? ': you pressed submit' : ''}.`
+  }
+  if (referral) {
+    if (answer.outcome === 'already-applied') {
+      store.transaction(() => {
+        store.settleReferral(row.id, 'refused', answer.summary, ctx.runId)
+        store.jobs.appendNote(row.id, `${row.company} already had an application, so it did not take the one with ${referral.name ? `${referral.name}'s` : 'the'} referral. ${answer.summary}`)
+        if (row.status !== 'referred') store.jobs.setStatus(row.id, 'referred', { runId: ctx.runId, text: `Referred by ${referral.name || 'someone there'}` })
+        store.routine.clear(row.id)
+      })
+      return `${row.company} already has your application: the referral is not on it yet.`
+    }
+    if (answer.outcome === 'closed' && row.status !== 'found') {
+      store.transaction(() => {
+        store.settleReferral(row.id, 'closed', answer.summary, ctx.runId)
+        rows.setPosting(row.id, 'closed', answer.summary)
+        rows.appendNote(row.id, `The referral link says the job is closed. ${answer.summary}`)
+        store.routine.clear(row.id)
+      })
+      return `${row.company} no longer takes applications for it. Your earlier application stands.`
+    }
+    store.referrals.tried(row.id)
   }
   switch (answer.outcome) {
     case 'applied':
@@ -300,6 +340,7 @@ function finish(store: Store, row: Job, record: ApplyRecord, answer: Answer, ctx
       rows.appendNote(row.id, `Already applied before this run. ${answer.summary}`)
       return `Already applied to ${row.company}: the job is now applied.`
     case 'closed':
+      if (referral) store.settleReferral(row.id, 'closed', answer.summary, ctx.runId)
       rows.setPosting(row.id, 'closed', answer.summary)
       rows.setStatus(row.id, 'dead', { runId: ctx.runId })
       return `${row.company} is no longer taking applications: the job is marked dead.`
@@ -333,17 +374,20 @@ export function applySpec(store: Store, row: Job, resumeText: string | null, isA
       if (value) store.routine.leave(row.id, { reason: 'unconfirmed', need: 'Submit was pressed, then the app closed: check whether it went' }, null)
     },
   }
-  const portal = portalOf(row)
+  const referral = store.referrals.open(row.id)
+  const portal = referral ? null : portalOf(row)
+  /** Still to be applied to: found, or with a referral not used yet. */
+  const isOpen = (): boolean => store.jobs.row(row.id)?.status === 'found' || !!store.referrals.open(row.id)
   return {
     flow: 'apply',
     title: `Apply: ${row.company}`,
     laneTitle: row.company,
-    subtitle: row.role,
+    subtitle: referral ? `${row.role}, with ${referral.name ? `${referral.name}'s` : 'a'} referral` : row.role,
     portal: row.portal,
     playbooks: portal ? [portal] : [],
     jobId: row.id,
-    system: system(store, row, resumeText, isAlone),
-    prompt: 'Apply to this posting.',
+    system: system(store, row, referral, resumeText, isAlone),
+    prompt: referral ? 'Apply to this posting through the referral link.' : 'Apply to this posting.',
     tools: ctx => [
       ...(portal ? applyTools(ctx, portal, record) : []),
       ...browserTools(ctx, REFUSE.apply, {
@@ -358,20 +402,22 @@ export function applySpec(store: Store, row: Job, resumeText: string | null, isA
       ...(ctx.helpers ? [...accountTools(ctx, ctx.helpers, row, login => keepLogin(ctx, row, login)), documentTool(ctx, ctx.helpers, row, record)] : []),
     ],
     output: Output,
-    finish: (answer, ctx) => finish(store, row, record, answer, ctx),
+    finish: (answer, ctx) => finish(store, row, referral, record, answer, ctx),
     // Once submit was pressed, nothing may press it again.
-    canRepeat: () => !record.sent && store.jobs.row(row.id)?.status === 'found',
+    canRepeat: () => !record.sent && isOpen(),
     // Worked out once the session has stopped: an application the app saw go out stands, whatever the button said.
     leave: (runId, lane) => {
       if (record.sent) {
-        keep(store, row, record, 'It went out just before you discarded it.', runId, lane)
+        keep(store, row, referral, record, 'It went out just before you discarded it.', runId, lane)
         return 'Already sent when you discarded it, so the job stays applied.'
       }
+      // Applied to before: only the referral goes unused.
+      if (row.status !== 'found') return 'Left by you: not applied through the referral. The job stays as it was.'
       store.jobs.discard(row.id, 'You discarded it while it was being applied to', 'other', runId)
       return 'Discarded by you, not applied.'
     },
     broke: (ctx, why) => {
-      if (store.jobs.row(row.id)?.status !== 'found') return null
+      if (!isOpen()) return null
       // Submit was pressed before the session broke off: it must never be sent a second time.
       if (record.sent) return leaveIt(store, row, ctx, { reason: 'unconfirmed', need: 'Submit was pressed, then the session broke off: check whether it went' })
       // Nothing went out. Stopped by the user, the job simply stays found.
@@ -395,17 +441,25 @@ export function applyPlan(store: Store, rows: Job[], resumeText: string | null, 
     atOnce: AT_ONCE,
     unit: 'Jobs done',
     finish: outcomes => {
-      const statuses = rows.map(row => store.jobs.row(row.id)?.status)
+      // One that had been applied to before counts by its referral.
+      const statuses = rows.map(row => {
+        const referral = store.referrals.get(row.id)?.state
+        if (referral === 'applied') return 'applied'
+        if (referral === 'refused' || (referral === 'closed' && row.status !== 'found')) return 'refused'
+        return row.status === 'found' || !store.referrals.open(row.id) ? store.jobs.row(row.id)?.status : 'found'
+      })
       const applied = statuses.filter(status => status === 'applied').length
+      const refused = statuses.filter(status => status === 'refused').length
       const dead = statuses.filter(status => status === 'dead').length
       const discarded = statuses.filter(status => status === 'discarded').length
       // Sessions are in the rows' order: one that did not finish counts only if its job is still waiting.
       const waiting = new Set(store.routine.left().map(one => one.job.id))
       const left = rows.filter(row => waiting.has(row.id)).length
-      const rest = rows.length - applied - dead - discarded - left
+      const rest = rows.length - applied - refused - dead - discarded - left
       const unfinished = outcomes.filter((outcome, i) => outcome.status !== 'done' && statuses[i] === 'found' && !waiting.has(rows[i]!.id)).length
       return [
         `${applied} of ${rows.length} applied.`,
+        refused ? `${refused} did not take the referral.` : '',
         dead ? `${dead} no longer taking applications.` : '',
         discarded ? `${discarded} discarded.` : '',
         left ? `${left} left for you.` : '',

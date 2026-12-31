@@ -14,7 +14,7 @@ import { Alert, AlertContent, AlertDescription, Badge, Button, Table, TableBody,
 const HOVER = 'nx:opacity-0 nx:group-hover:opacity-100 nx:focus-within:opacity-100 nx:transition-opacity'
 const openEmail = (link: string): Promise<void | undefined> => attempt(() => api.chrome.openUrl(link))
 
-/** A note leaves the status as it was; a move shows where from and where to. */
+/** A note leaves the status as it was; a move shows where from and where to, and a job the email added only where to. */
 const isMove = (change: EmailChange): boolean => change.from !== change.to
 
 function Change({ change }: { change: EmailChange }): JSX.Element {
@@ -22,8 +22,12 @@ function Change({ change }: { change: EmailChange }): JSX.Element {
     <span className="nx:flex nx:items-center nx:gap-1">
       {isMove(change) ? (
         <>
-          <StatusBadge status={change.from} />
-          <ArrowRightIcon size={12} />
+          {change.from && (
+            <>
+              <StatusBadge status={change.from} />
+              <ArrowRightIcon size={12} />
+            </>
+          )}
           <StatusBadge status={change.to} />
         </>
       ) : (
@@ -167,7 +171,7 @@ export function EmailDone({ runId }: { runId: number }): JSX.Element {
             </Table>
           )}
         </Group>
-        <span className="nx:typography-body-small nx:text-muted-foreground">The check only moves jobs and people you already track. It never adds a job.</span>
+        <span className="nx:typography-body-small nx:text-muted-foreground">The check only moves jobs and people you already track. It adds a job only when someone referred you for it.</span>
         {usage.length > 0 && <span className="nx:typography-body-small nx:text-muted-foreground">{usage.join(' · ')}</span>}
       </div>
     </Page>

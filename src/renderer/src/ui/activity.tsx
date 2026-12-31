@@ -15,6 +15,7 @@ import {
   SignOutIcon,
   UserCheckIcon,
   UserPlusIcon,
+  WarningIcon,
   XCircleIcon,
 } from '@phosphor-icons/react'
 
@@ -49,6 +50,8 @@ function iconOf(row: Activity): JSX.Element {
       return <NoteIcon size={14} />
     case 'login':
       return <KeyIcon size={14} />
+    case 'referral':
+      return row.toState === 'new' ? <EnvelopeIcon size={14} /> : row.toState === 'applied' ? <PaperPlaneTiltIcon size={14} /> : <WarningIcon size={14} />
     case 'edit':
       return <PencilSimpleIcon size={14} />
     case 'funded':
