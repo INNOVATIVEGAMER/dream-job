@@ -4,12 +4,12 @@ import type { JSX, ReactNode } from 'react'
 import { CheckCircleIcon, ClockIcon, EnvelopeIcon, MinusCircleIcon, SquaresFourIcon, StopIcon, TableIcon, XCircleIcon } from '@phosphor-icons/react'
 
 import { LEFT_REASON_NAMES, ROUTINE_STEP_NAMES } from '../../../shared/routine'
-import type { LeftJob, RoutineDetail, RoutineState, RoutineStep, RoutineStepKey } from '../../../shared/routine'
-import { SOURCE_NAMES } from '../../../shared/types'
+import type { LeftJob, ReadReply, RoutineDetail, RoutineState, RoutineStep, RoutineStepKey } from '../../../shared/routine'
+import { MEANING_NAMES, SOURCE_NAMES } from '../../../shared/types'
 import type { JobRow, LaneStatus, RunState } from '../../../shared/types'
 import { api } from '../lib/api'
 import { useData } from '../lib/data'
-import { duration, when } from '../lib/format'
+import { duration, initials, when } from '../lib/format'
 import { go } from '../lib/router'
 import { useAppStatus } from '../lib/status'
 import { attempt, ErrorNote, Group, Hidden, Loading, Page, RunStatusBadge, StatusBadge } from '../ui/common'
@@ -19,6 +19,8 @@ import {
   AlertDescription,
   AlertIcon,
   AlertTitle,
+  Avatar,
+  AvatarFallback,
   Badge,
   Button,
   Dialog,
@@ -314,6 +316,104 @@ function SessionsTable({ run }: { run: RunState }): JSX.Element {
   )
 }
 
+/** What a conversation came to, as a badge, and what follows from it in a few words. */
+function outcomeOf({ conversation, job, reply }: ReadReply): { label: string; variant: 'success' | 'warning' | 'error' | 'information' | 'secondary'; does: string } {
+  const { meaning, note } = conversation
+  if (reply) return { label: 'Needs your reply', variant: 'warning', does: job ? 'A reply is ready on the job' : 'A reply is ready on Home' }
+  switch (meaning) {
+    case 'referred':
+      return { label: MEANING_NAMES.referred, variant: 'success', does: 'Applies through their link once an email brings it' }
+    case 'will-refer':
+      return { label: MEANING_NAMES['will-refer'], variant: 'information', does: note }
+    case 'filled':
+      return { label: MEANING_NAMES.filled, variant: 'secondary', does: 'Nobody else is asked about it' }
+    case 'declined':
+      return { label: MEANING_NAMES.declined, variant: 'secondary', does: 'Nothing more is sent' }
+    case 'left':
+      return { label: MEANING_NAMES.left, variant: 'secondary', does: job ? `Not asked about ${job.company} again` : note }
+    case 'opportunity':
+      if (!job) return { label: MEANING_NAMES.opportunity, variant: 'secondary', does: note }
+      if (job.status === 'discarded') return { label: 'Ruled out', variant: 'secondary', does: job.discardLine ?? note }
+      return { label: job.status === 'found' ? 'Added to Found' : 'In your tracker', variant: 'success', does: `${job.company}, ${job.role}${job.score === null ? '' : `. Scored ${job.score}`}` }
+    case 'scam':
+      return { label: MEANING_NAMES.scam, variant: 'error', does: 'No link opened, nothing sent' }
+    default:
+      return { label: MEANING_NAMES[meaning ?? 'other'], variant: 'secondary', does: note }
+  }
+}
+
+function RepliesTable({ replies, label }: { replies: ReadReply[]; label: string }): JSX.Element {
+  return (
+    <Table aria-label={label} density="compact">
+      <TableHeader>
+        <TableRow>
+          <TableHead>Person</TableHead>
+          <TableHead>They said</TableHead>
+          <TableHead>What it means</TableHead>
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        {replies.map(one => {
+          const { conversation, job, reply } = one
+          const said = conversation.messages.filter(message => message.by === 'them').at(-1)?.text ?? ''
+          const outcome = outcomeOf(one)
+          const to = job ? `/job/${job.id}` : reply ? `/reply/${reply.id}` : null
+          return (
+            <TableRow key={conversation.id} className={to ? 'nx:cursor-pointer' : undefined} onClick={to ? () => go(to) : undefined}>
+              <TableCell>
+                <div className="nx:flex nx:items-center nx:gap-2">
+                  <Avatar size="xs">
+                    <AvatarFallback>{initials(conversation.name)}</AvatarFallback>
+                  </Avatar>
+                  <div className="nx:flex nx:flex-col nx:min-w-0 nx:max-w-[200px]">
+                    <span className="nx:typography-label-default nx:whitespace-nowrap">{conversation.name}</span>
+                    <span className="nx:typography-body-small nx:text-muted-foreground nx:line-clamp-1">{one.isAsked && job ? job.company : conversation.headline}</span>
+                  </div>
+                </div>
+              </TableCell>
+              <TableCell>
+                <div className="nx:max-w-[260px] nx:whitespace-normal">
+                  <span className="nx:typography-body-small nx:line-clamp-2">“{said}”</span>
+                </div>
+              </TableCell>
+              <TableCell>
+                <div className="nx:flex nx:flex-col nx:items-start nx:gap-1">
+                  <Badge variant={outcome.variant} fill="light" isCaps={false}>
+                    {outcome.label}
+                  </Badge>
+                  <span className="nx:typography-body-small nx:text-muted-foreground nx:line-clamp-2">{outcome.does}</span>
+                </div>
+              </TableCell>
+            </TableRow>
+          )
+        })}
+      </TableBody>
+    </Table>
+  )
+}
+
+/** The conversations a routine read: the people it had asked, then everyone who wrote about a job or tried a scam. */
+function RepliesStep({ replies }: { replies: ReadReply[] }): JSX.Element {
+  const asked = replies.filter(one => one.isAsked)
+  const others = replies.filter(one => !one.isAsked && one.conversation.meaning !== 'other')
+  const rest = replies.length - asked.length - others.length
+  return (
+    <>
+      {asked.length > 0 && (
+        <Group title={`People you asked ${asked.length}`}>
+          <RepliesTable replies={asked} label="What people you asked said" />
+        </Group>
+      )}
+      {others.length > 0 && (
+        <Group title={`Others ${others.length}`}>
+          <RepliesTable replies={others} label="What others said" />
+        </Group>
+      )}
+      {rest > 0 && quiet(`${rest} ${rest === 1 ? 'conversation was' : 'conversations were'} not about a job, and left alone.`)}
+    </>
+  )
+}
+
 function HuntStep({ runId, live }: { runId: number; live: boolean }): JSX.Element {
   return <HuntTables jobs={useHuntJobs(runId, true)} portal={null} live={live} />
 }
@@ -364,7 +464,8 @@ function StepBody({ step, detail }: { step: RoutineStep; detail: RoutineDetail }
           <JobsTable jobs={detail.tried} label="Jobs in this routine" badge={jobBadge} />
         </Group>
       )}
-      {run && step.key !== 'hunt' && step.key !== 'apply' && <SessionsTable run={run} />}
+      {step.runId && step.key === 'replies' && detail.replies.length > 0 && <RepliesStep replies={detail.replies} />}
+      {run && step.key !== 'hunt' && step.key !== 'apply' && !(step.key === 'replies' && detail.replies.length > 0) && <SessionsTable run={run} />}
     </>
   )
 }

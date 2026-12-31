@@ -140,13 +140,15 @@ export class Routine {
     if (!wanted) return null
     const routine = this.state?.id === wanted ? this.state : store.runs.routine(wanted)
     if (!routine) return null
-    const applyRun = routine.steps.find(step => step.key === 'apply')?.runId
+    const runOf = (key: RoutineStepKey): number | null => routine.steps.find(step => step.key === key)?.runId ?? null
+    const [applyRun, repliesRun] = [runOf('apply'), runOf('replies')]
     const kept = engine.keptJobs()
     return {
       routine,
       tried: applyRun ? store.jobs.ofRun(applyRun) : [],
       applied: applyRun ? store.jobs.appliedByRun(applyRun) : [],
       left: store.routine.left(wanted === last?.id ? null : wanted).map(one => ({ ...one, hasTab: kept.has(one.job.id) })),
+      replies: repliesRun ? store.readReplies(repliesRun) : [],
     }
   }
 
@@ -266,6 +268,15 @@ export class Routine {
       return { result: `${store.routine.count(run.id).accepted} accepted`, run }
     },
 
+    replies: async how => {
+      const { store, flows } = this.deps
+      const { linkedin } = store.settings.portals()
+      if (!linkedin.enabled || linkedin.tools['read_conversation'] === false) return { result: `${linkedin.enabled ? 'Reading conversations' : 'LinkedIn'} is turned off in Settings`, run: null }
+      const run = await this.run('replies', () => flows.replies(how))
+      // Its first sentence is the count; the rest is in the run.
+      return { result: (run.result ?? '').split('. ')[0]!.replace(/\.$/, ''), run }
+    },
+
     referral: async how => {
       const { store, flows } = this.deps
       if (!store.settings.portals().linkedin.enabled) return { result: 'LinkedIn is turned off in Settings', run: null }
@@ -377,15 +388,18 @@ export class Routine {
     const runOf = (key: RoutineStepKey): number | null => this.state!.steps.find(step => step.key === key)?.runId ?? null
     const [applyRun, connectRun, referralRun] = [runOf('apply'), runOf('connect'), runOf('referral')]
     const left = store.routine.left(id).length
+    const waiting = store.replies.waiting().length
+    const referrals = [runOf('email'), runOf('replies')].reduce<number>((sum, run) => sum + (run ? store.referredBy(run) : 0), 0)
     const numbers = [
       `${applyRun ? store.jobs.appliedByRun(applyRun).length : 0} applied`,
       plural(connectRun ? store.routine.count(connectRun).requests : 0, 'request'),
       plural(referralRun ? store.routine.count(referralRun).messages : 0, 'message'),
+      ...(referrals ? [plural(referrals, 'referral')] : []),
     ].join(', ')
     const failed = this.state.steps.filter(step => step.status === 'failed').map(step => ROUTINE_STEP_NAMES[step.key])
     const result =
       problem ??
-      [opening, `${numbers}.`, left ? `${plural(left, 'job')} left for you.` : '', failed.length ? `Did not finish: ${failed.join(', ')}.` : ''].filter(Boolean).join(' ')
+      [opening, `${numbers}.`, left ? `${plural(left, 'job')} left for you.` : '', waiting ? `${plural(waiting, 'person waits', 'people wait')} for your reply.` : '', failed.length ? `Did not finish: ${failed.join(', ')}.` : ''].filter(Boolean).join(' ')
     store.runs.finish(id, status, result)
     this.state = { ...this.state, status, result, ended: now() }
     this.deps.onData(['jobs'])

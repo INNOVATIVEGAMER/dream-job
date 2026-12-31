@@ -21,6 +21,7 @@ import type { Store } from './db/store'
 import type { Flows } from './flows'
 import { importResume } from './flows/resume'
 import type { Routine } from './routine'
+import type { ReplySender } from './replies'
 import type { Wake } from './wake'
 import type { RunEngine } from './runs/engine'
 import type { Vault } from './vault'
@@ -35,6 +36,7 @@ export type IpcDeps = {
   routine: Routine
   wake: Wake
   vault: Vault
+  replies: ReplySender
   /** The routine's settings changed: whether the app opens at log-in follows them. */
   routineChanged: () => void
   window: () => BrowserWindow | null
@@ -52,6 +54,9 @@ function pdfPages(path: string): number | null {
   const count = (readFileSync(path).toString('latin1').match(/\/Type\s*\/Page(?!s)/g) ?? []).length
   return count > 0 ? count : null
 }
+
+/** The longest message the app sends: well within LinkedIn's own limit. */
+const MESSAGE_CHARS = 4000
 
 /** Registers every request the screens can make. Inputs are checked here, since the screens are a separate world. */
 export function registerIpc(deps: IpcDeps): void {
@@ -149,6 +154,20 @@ export function registerIpc(deps: IpcDeps): void {
       deps.sendData(['jobs', 'people'])
     },
 
+    'replies:get': replyId => {
+      const reply = store.replies.get(id.parse(replyId))
+      return reply && { reply, conversation: reply.conversationId ? store.conversations.get(reply.conversationId) : null }
+    },
+    'replies:save': (replyId, draft) => store.replies.edit(id.parse(replyId), short(MESSAGE_CHARS).parse(draft)),
+    'replies:send': async (replyId, text) => {
+      await deps.replies.send(id.parse(replyId), short(MESSAGE_CHARS).parse(text))
+      deps.sendData(['jobs', 'people', 'routine'])
+    },
+    'replies:dismiss': replyId => {
+      store.replies.finish(id.parse(replyId), 'dismissed')
+      deps.sendData(['jobs', 'routine'])
+    },
+
     'funded:list': query => {
       const wanted = FundedQuery.parse(query)
       return {
@@ -208,6 +227,7 @@ export function registerIpc(deps: IpcDeps): void {
     'flows:refreshPeople': companyIds => deps.flows.refreshPeople(z.array(id).min(1, 'Pick at least one company.').parse(companyIds)),
     'flows:referral': options => deps.flows.referral(ReferralOptions.parse(options)),
     'flows:checkAccepted': () => deps.flows.checkAccepted(),
+    'flows:replies': () => deps.flows.replies(),
     'flows:email': options => deps.flows.email(z.object({ count: z.number().int().optional() }).parse(options ?? {})),
     'flows:fundingHunt': options => deps.flows.fundingHunt(FundingHuntOptions.parse(options)),
     'flows:outreach': companyIds => deps.flows.outreach(z.array(id).min(1, 'Pick at least one startup.').parse(companyIds)),

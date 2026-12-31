@@ -21,12 +21,12 @@ const toOutreach = (row: unknown): Outreach => {
 export class OutreachStore {
   constructor(private readonly db: DatabaseSync) {}
 
-  /** Records a message that went. One per job and person: a second one about the same job is refused. */
-  add(entry: { jobId: number; personId: number; message: string; resume: boolean }): number {
+  /** Records a message that went, `at` a time or now. One per job and person: a second one about the same job is refused. */
+  add(entry: { jobId: number; personId: number; message: string; resume: boolean; at?: string }): number {
     if (this.find(entry.jobId, entry.personId)) throw new Error('That person was already asked about this job.')
     const result = this.db
       .prepare("INSERT INTO outreach (job_id, person_id, message, resume, state, sent) VALUES (?, ?, ?, ?, 'sent', ?)")
-      .run(entry.jobId, entry.personId, entry.message, entry.resume ? 1 : 0, now())
+      .run(entry.jobId, entry.personId, entry.message, entry.resume ? 1 : 0, entry.at ?? now())
     return Number(result.lastInsertRowid)
   }
 
@@ -38,6 +38,24 @@ export class OutreachStore {
   find(jobId: number, personId: number): Outreach | null {
     const row = this.db.prepare(`SELECT ${COLUMNS} FROM outreach o WHERE o.job_id = ? AND o.person_id = ?`).get(jobId, personId)
     return row ? toOutreach(row) : null
+  }
+
+  /** Every message that went, with the name of who it went to. */
+  all(): (Outreach & { name: string })[] {
+    return this.db
+      .prepare(`SELECT ${COLUMNS}, p.name FROM outreach o JOIN people p ON p.id = o.person_id ORDER BY o.id`)
+      .all()
+      .map(row => ({ ...toOutreach(row), name: (row as { name: string }).name }))
+  }
+
+  /** When the first message went, or null when none has. */
+  firstSent(): string | null {
+    return (this.db.prepare('SELECT MIN(sent) AS at FROM outreach').get() as { at: string | null }).at
+  }
+
+  /** What someone was asked, the newest first. */
+  forPerson(personId: number): Outreach[] {
+    return this.db.prepare(`SELECT ${COLUMNS} FROM outreach o WHERE o.person_id = ? ORDER BY o.sent DESC, o.id DESC`).all(personId).map(toOutreach)
   }
 
   setState(id: number, state: OutreachState): void {

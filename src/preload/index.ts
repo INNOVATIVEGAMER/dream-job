@@ -55,6 +55,12 @@ const api: JobAppApi = {
   outreach: {
     setState: call('outreach:setState'),
   },
+  replies: {
+    get: call('replies:get'),
+    save: call('replies:save'),
+    send: call('replies:send'),
+    dismiss: call('replies:dismiss'),
+  },
   funded: {
     list: call('funded:list'),
     setStage: call('funded:setStage'),
@@ -85,6 +91,7 @@ const api: JobAppApi = {
     refreshPeople: call('flows:refreshPeople'),
     referral: call('flows:referral'),
     checkAccepted: call('flows:checkAccepted'),
+    replies: call('flows:replies'),
     email: call('flows:email'),
     fundingHunt: call('flows:fundingHunt'),
     outreach: call('flows:outreach'),

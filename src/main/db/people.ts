@@ -204,11 +204,15 @@ export class People {
       .map(row => ({ ...(row as Person & { requested: string | null }) }))
   }
 
+  all(): Person[] {
+    return this.db.prepare(`SELECT ${COLUMNS} FROM people p`).all().map(row => ({ ...row }) as Person)
+  }
+
   /** People whose name matches, for the email check: an exact name first, else every name that contains it. */
   findByName(name: string): Person[] {
     const wanted = name.trim().toLowerCase()
     if (!wanted) return []
-    const all = this.db.prepare(`SELECT ${COLUMNS} FROM people p`).all().map(row => ({ ...row }) as Person)
+    const all = this.all()
     const exact = all.filter(person => person.name.trim().toLowerCase() === wanted)
     return exact.length ? exact : all.filter(person => person.name.toLowerCase().includes(wanted))
   }

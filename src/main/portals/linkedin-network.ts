@@ -440,9 +440,19 @@ export async function sendLinkedInMessage(ctx: RunContext, person: { name: strin
     return `No message box to ${person.name} opened${where}. Skipped.`
   }
   await sleep(800)
+  return typeAndSend(ctx, person.name, shownFirst, message, resume)
+}
+
+/**
+ * Puts a message in the open box of this person's conversation, word for
+ * word, with the resume when one is given, and sends it. `shownFirst` is the
+ * first name LinkedIn shows beside the box. Answers null once LinkedIn shows
+ * it sent, or why it did not go.
+ */
+export async function typeAndSend(ctx: RunContext, name: string, shownFirst: string, message: string, resume: string | null): Promise<string | null> {
   const editor = await ctx.chrome.evaluate<Editor>(EDITOR_SCRIPT(shownFirst))
-  if (!editor.found) return `The message box to ${person.name} closed before the message went in. Skipped.`
-  if (linesOf(editor.text ?? '').length) return `There is an unsent draft to ${person.name} in LinkedIn. It is the user's: left as it is, and skipped.`
+  if (!editor.found) return `The message box to ${name} closed before the message went in. Skipped.`
+  if (linesOf(editor.text ?? '').length) return `There is an unsent draft to ${name} in LinkedIn. It is the user's: left as it is, and skipped.`
 
   // Type it as written: each line, with Shift+Enter between lines so nothing sends early.
   await ctx.chrome.evaluate(`(() => { const { ed } = ${BOX}; if (ed) ed.focus(); })()`, true)
@@ -459,10 +469,10 @@ export async function sendLinkedInMessage(ctx: RunContext, person: { name: strin
   }
 
   if (resume) {
-    const name = basename(resume)
+    const file = basename(resume)
     await ctx.chrome.setFilesAt(`(() => { const { box } = ${BOX}; return box && (box.querySelector('input[type="file"][accept*=".pdf"]') || box.querySelector('input[type="file"]')); })()`, [resume])
     // The preview may cut a long name short: its start, or the .pdf, shows it attached.
-    const shownAs = [name, name.slice(0, 15), '.pdf'].map(text => JSON.stringify(text)).join(', ')
+    const shownAs = [file, file.slice(0, 15), '.pdf'].map(text => JSON.stringify(text)).join(', ')
     if (!(await waitFor(ctx, `(() => { const text = ((${BOX}).box?.innerText || ''); return [${shownAs}].some(part => text.includes(part)); })()`, 20_000))) {
       await clearBox(ctx)
       return 'The resume did not attach, so nothing was sent. Skipped.'
@@ -485,7 +495,7 @@ export async function sendLinkedInMessage(ctx: RunContext, person: { name: strin
     `(() => { const { ed } = ${BOX}; const text = ${OVERLAY_TEXT}; return (!ed || !ed.innerText.trim()) && text.includes(${JSON.stringify(marker)}) && !/failed to send|message not sent|couldn.t send/i.test(text); })()`,
     15_000,
   )
-  if (!went) return `LinkedIn did not show the message to ${person.name} as sent. Check Chrome before trying again: it may have gone.`
+  if (!went) return `LinkedIn did not show the message to ${name} as sent. Check Chrome before trying again: it may have gone.`
   return null
 }
 

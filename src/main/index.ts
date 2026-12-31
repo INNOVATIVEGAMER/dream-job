@@ -14,6 +14,7 @@ import { Flows } from './flows'
 import { Internet } from './internet'
 import { registerIpc } from './ipc'
 import { writePdf } from './pdf'
+import { ReplySender } from './replies'
 import { Routine } from './routine'
 import { RunEngine } from './runs/engine'
 import { Vault } from './vault'
@@ -148,6 +149,15 @@ const engine = new RunEngine({
   onAttention: () => showWindow(),
 })
 const flows = new Flows(engine, store, resumePath)
+const replies = new ReplySender({
+  store,
+  chrome,
+  resumePath,
+  ensureChrome: async () => {
+    if (!chrome.isControlled()) await openChrome('controlled')
+  },
+  onData: topics => pushData(topics),
+})
 
 let isRoutineOn = false
 let awakeId: number | null = null
@@ -299,6 +309,7 @@ registerIpc({
   routine,
   wake,
   vault,
+  replies,
   routineChanged: openAtLogin,
   window: () => win,
   status,

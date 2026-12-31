@@ -110,9 +110,10 @@ export class RoutineStore {
 
   /**
    * Who could still be asked for a referral, by company: connections who work
-   * there now and were never asked about anything, and its applications still
-   * waiting for word whose posting isn't closed. `canAsk` holds each job to
-   * the user's own rules, such as the years it asks.
+   * there now, were never asked about anything and don't wait for an answer of
+   * the user's, and its applications still waiting for word whose posting isn't
+   * closed. `canAsk` holds each job to the user's own rules, such as the years
+   * it asks.
    */
   askPool(canAsk: (job: JobRow) => boolean): AskCompany[] {
     const jobs = this.db
@@ -135,6 +136,7 @@ export class RoutineStore {
       .prepare(
         `SELECT p.id, ps.company_id AS companyId FROM people p JOIN positions ps ON ps.person_id = p.id AND ps.current = 1
          WHERE p.state = 'connected' AND NOT EXISTS (SELECT 1 FROM outreach o WHERE o.person_id = p.id)
+           AND NOT EXISTS (SELECT 1 FROM replies r WHERE r.person_id = p.id AND r.state = 'waiting')
            AND COALESCE((SELECT t.tries FROM message_tries t WHERE t.person_id = p.id), 0) < ?
          ORDER BY COALESCE((SELECT t.tries FROM message_tries t WHERE t.person_id = p.id), 0), p.id`,
       )

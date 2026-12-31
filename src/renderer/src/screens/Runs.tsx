@@ -5,6 +5,7 @@ import {
   CaretLeftIcon,
   CaretRightIcon,
   ChatCircleIcon,
+  ChatTextIcon,
   CheckCircleIcon,
   ClockCounterClockwiseIcon,
   DotOutlineIcon,
@@ -36,6 +37,7 @@ const FLOW_ICON: Record<string, ReactNode> = {
   apply: <PaperPlaneTiltIcon size={14} />,
   check: <ListChecksIcon size={14} />,
   connect: <UserPlusIcon size={14} />,
+  replies: <ChatTextIcon size={14} />,
   referral: <ChatCircleIcon size={14} />,
   email: <EnvelopeIcon size={14} />,
 }

@@ -3,6 +3,7 @@ import type { JSX, ReactNode } from 'react'
 
 import {
   ChatCircleIcon,
+  ChatTextIcon,
   ClockCounterClockwiseIcon,
   EnvelopeIcon,
   HandPalmIcon,
@@ -50,6 +51,7 @@ const FLOW_ICON: Record<string, ReactNode> = {
   apply: <PaperPlaneTiltIcon size={14} />,
   check: <ListChecksIcon size={14} />,
   connect: <UserPlusIcon size={14} />,
+  replies: <ChatTextIcon size={14} />,
   referral: <ChatCircleIcon size={14} />,
   email: <EnvelopeIcon size={14} />,
   funding: <RocketIcon size={14} />,
@@ -61,6 +63,7 @@ const NEED_ICON: Record<NeedsYou['icon'], ReactNode> = {
   'sign-in': <SignInIcon className="nx:text-warning-subtle-foreground" />,
   users: <UsersThreeIcon className="nx:text-success-subtle-foreground" />,
   chat: <ChatCircleIcon className="nx:text-success-subtle-foreground" />,
+  reply: <ChatTextIcon className="nx:text-warning-subtle-foreground" />,
   hand: <HandPalmIcon className="nx:text-warning-subtle-foreground" />,
   warning: <WarningIcon className="nx:text-warning-subtle-foreground" />,
   envelope: <EnvelopeIcon className="nx:text-warning-subtle-foreground" />,

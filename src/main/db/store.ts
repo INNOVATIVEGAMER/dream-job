@@ -3,20 +3,23 @@ import type { DatabaseSync, SQLInputValue } from 'node:sqlite'
 import type { CompanyEdit, JobDetail, JobEdit } from '../../shared/api'
 import { cleanLink } from '../../shared/links'
 import { askBlock, experienceFit, experienceMonths } from '../../shared/profile'
-import { isSameName, isUndisclosed } from '../../shared/referral'
+import { addReferralText, isSameName, isUndisclosed } from '../../shared/referral'
 import { nextRoutine } from '../../shared/routine'
+import type { ReadReply } from '../../shared/routine'
 import { ACTIVE_STATUSES, EMPLOYERS, EXPERIENCE_FITS, SOURCES, STAGES, TRACKER_VIEWS, VIEW_STATUSES, WORK_MODES } from '../../shared/types'
 import type {
   CompanyDetail,
   CompanyList,
   CompanyPerson,
   CompanyQuery,
+  ChatMessage,
   CompanyRow,
   EmailChange,
   EmailRunDetail,
   EmailSummary,
   HomeSummary,
   JobRow,
+  Meaning,
   NeedsYou,
   Outreach,
   OutreachState,
@@ -28,7 +31,9 @@ import { ActivityLog } from './activity'
 import { Applications, Logins } from './applications'
 import { Chats } from './chats'
 import { Companies, furthest, NeverShow } from './companies'
-import { openDatabase } from './database'
+import { Conversations, Replies } from './conversations'
+import type { ReadConversation } from './conversations'
+import { now, openDatabase } from './database'
 import { Emails } from './emails'
 import { Funded } from './funded'
 import { changeLine, JOB_FROM, JOB_ROW, Jobs, toRow } from './jobs'
@@ -38,6 +43,23 @@ import { Referrals } from './referrals'
 import { Accounts, RoutineStore } from './routine'
 import { Runs } from './runs'
 import { SettingsStore } from './settings'
+
+/** Where an ask stands once its conversation came to this; null for one that says nothing about a referral. */
+const ASK_AFTER: Record<Meaning, OutreachState | null> = {
+  referred: 'referred',
+  'will-refer': 'will-refer',
+  replied: 'replied',
+  // They answered, and the job itself is over.
+  filled: 'replied',
+  declined: 'declined',
+  left: 'left',
+  opportunity: null,
+  scam: null,
+  other: null,
+}
+
+/** "23 Nov", as a message says it. */
+const dayText = (at: string): string => new Date(at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })
 
 /**
  * Everything the app keeps, in one database with one owner (the main
@@ -58,6 +80,8 @@ export class Store {
   readonly applications: Applications
   readonly logins: Logins
   readonly referrals: Referrals
+  readonly conversations: Conversations
+  readonly replies: Replies
   readonly funded: Funded
   readonly routine: RoutineStore
   readonly accounts: Accounts
@@ -76,6 +100,8 @@ export class Store {
     this.applications = new Applications(db)
     this.logins = new Logins(db)
     this.referrals = new Referrals(db)
+    this.conversations = new Conversations(db)
+    this.replies = new Replies(db)
     this.funded = new Funded(db, this.companies, this.activity)
     this.routine = new RoutineStore(db)
     this.accounts = new Accounts(db)
@@ -301,8 +327,11 @@ export class Store {
       activity: this.activity.forJob(id),
       outreach: this.outreach.forJob(id),
       applications: this.applications.forJob(id),
+      applied: this.appliedOn(id),
       logins: this.logins.forJob(id),
       referral: this.referrals.get(id),
+      conversations: this.conversations.forJob(id),
+      replies: this.replies.forJob(id),
     }
   }
 
@@ -320,7 +349,7 @@ export class Store {
    * Records a referral message that went: its Outreach row, the line in
    * Activity, and the job moving to outreached if this was its first ask.
    */
-  recordOutreach(entry: { jobId: number; personId: number; message: string; resume: boolean }, runId: number | null): number {
+  recordOutreach(entry: { jobId: number; personId: number; message: string; resume: boolean; at?: string }, runId: number | null): number {
     return this.transaction(() => {
       const job = this.jobs.row(entry.jobId)
       const person = this.people.get(entry.personId)
@@ -397,7 +426,7 @@ export class Store {
   /** What applying through a job's referral came to, with a line in its history. */
   settleReferral(jobId: number, state: 'applied' | 'refused' | 'closed', note: string, runId: number | null): void {
     const referral = this.referrals.get(jobId)
-    const job = this.jobs.row(jobId)
+    const job = this.jobs.get(jobId)
     if (!referral || !job) return
     const whose = referral.name ? `${referral.name}'s` : 'the'
     const said = {
@@ -405,8 +434,111 @@ export class Store {
       refused: `${job.company} already had your application, so it did not take the one with ${whose} referral`,
       closed: `${referral.name ? `${referral.name}'s` : 'The'} referral link says the job is closed`,
     }
+    // The site has an application without the referral: the person who gave it can still have it added.
+    if (state === 'refused' && referral.personId) {
+      const applied = this.appliedOn(jobId)
+      const draft = addReferralText({ name: referral.name, company: job.company, applied: applied ? dayText(applied) : null, email: this.settings.ownEmail(), reqId: job.reqId })
+      this.replies.add({ kind: 'referral', personId: referral.personId, jobId, conversationId: this.conversations.withPerson(referral.personId)?.id ?? null, draft, resume: false }, runId)
+    }
     this.referrals.settle(jobId, state, note)
     this.activity.add({ kind: 'referral', jobId, personId: referral.personId, toState: state, text: said[state], runId })
+  }
+
+  /** When a job was first applied to, before any referral: from its application, or its history when that was not kept. */
+  private appliedOn(jobId: number): string | null {
+    const first = this.applications.forJob(jobId).reverse().find(application => application.referredBy === null)?.sent
+    return first ?? this.activity.forJob(jobId).reverse().find(row => row.kind === 'status' && row.toState === 'applied')?.at ?? null
+  }
+
+  /* ---------------------------------------------------------------- LinkedIn conversations */
+
+  /**
+   * Keeps a conversation on LinkedIn with what it came to: where the ask stands,
+   * the job with it, and the answer written for the user, if one is needed.
+   * Someone the user asked by hand gets the ask recorded first, with the
+   * user's own message: `ownAsk`, or their first. Answers the job it is about.
+   */
+  recordConversation(
+    entry: { conversation: ReadConversation; ownAsk: ChatMessage | null; meaning: Meaning; note: string; jobId: number | null; nowAt: string | null; answer: { draft: string; resume: boolean } | null },
+    runId: number | null,
+  ): JobRow | null {
+    return this.transaction(() => {
+      const { conversation, meaning } = entry
+      const { personId, name } = conversation
+      const asks = personId ? this.outreach.forPerson(personId) : []
+      const next = ASK_AFTER[meaning]
+      const asked = asks.find(ask => ask.jobId === entry.jobId) ?? (entry.jobId === null && next ? asks[0] : undefined)
+      const place = personId ? this.people.currentCompanies(personId).map(id => this.appliedJob(id)).find(job => job !== null) : null
+      const jobId = asked?.jobId ?? entry.jobId ?? (next ? (place?.id ?? null) : null)
+      const job = jobId ? this.jobs.row(jobId) : null
+
+      let ask = asked ?? null
+      const own = entry.ownAsk ?? conversation.messages.find(message => message.by === 'you')
+      if (!ask && next && job && personId && own) ask = this.askedByHand(personId, job.id, own, runId)
+
+      const waits = entry.answer ? ', and asked you something' : ''
+      // Once they referred the user, what they say later takes nothing back; "ok" never undoes a promise.
+      const moves = !!ask && !!next && ask.state !== next && ask.state !== 'referred' && (next !== 'replied' || ask.state === 'sent')
+      if (ask && next && moves) this.moveAsk(ask, next, { runId }, waits)
+      else if (waits) this.activity.add({ kind: 'outreach', jobId, personId, companyId: job?.companyId ?? null, text: `${name} asked you something`, runId })
+      if (job && meaning === 'referred' && (job.status === 'applied' || job.status === 'outreached')) this.jobs.setStatus(job.id, 'referred', { runId, text: `Referred by ${name}` })
+      if (job && meaning === 'filled') {
+        this.jobs.setPosting(job.id, 'closed', `${name} says it is filled`)
+        this.activity.add({ kind: 'note', jobId: job.id, personId, text: `${name} says the position is filled`, runId })
+      }
+      if (personId && meaning === 'left') {
+        if (job) this.people.leave(personId, job.companyId, runId, entry.nowAt ?? undefined)
+        const there = entry.nowAt ? this.companies.byName(entry.nowAt) : null
+        if (there) this.people.join(personId, there.id, runId)
+      }
+
+      // What has nothing to do with a job is nobody's business here: only that it was read is kept.
+      const isPrivate = meaning === 'other' && !asks.length
+      const conversationId = this.conversations.save(isPrivate ? { ...conversation, messages: [] } : conversation, runId)
+      this.conversations.judge(conversationId, meaning, isPrivate ? '' : entry.note, jobId)
+      if (entry.answer) this.replies.add({ kind: 'question', personId, jobId, conversationId, ...entry.answer }, runId)
+      else this.replies.drop('question', { personId, conversationId })
+      return job
+    })
+  }
+
+  /** Records an ask the user made on LinkedIn themselves, with their own words and when they wrote them, so nobody is asked again. */
+  askedByHand(personId: number, jobId: number, own: ChatMessage, runId: number | null): Outreach | null {
+    const at = Number.isNaN(Date.parse(own.at)) ? {} : { at: own.at }
+    const resume = /\[file: [^\]]*\.pdf\]/i.test(own.text)
+    return this.outreach.get(this.recordOutreach({ jobId, personId, message: own.text.replace(/\n?\[file: [^\]]*\]/g, ''), resume, ...at }, runId))
+  }
+
+  /** An answer the user sent from the app: it leaves the list, and joins the conversation. */
+  answered(replyId: number, text: string): void {
+    this.transaction(() => {
+      const reply = this.replies.get(replyId)
+      if (!reply) return
+      this.replies.edit(replyId, text)
+      this.replies.finish(replyId, 'sent')
+      if (reply.conversationId) this.conversations.add(reply.conversationId, { by: 'you', at: now(), text })
+      this.activity.add({ kind: 'outreach', jobId: reply.jobId, personId: reply.personId, companyId: reply.jobId ? (this.jobs.row(reply.jobId)?.companyId ?? null) : null, text: `You replied to ${reply.name}` })
+      // The first word to someone at a company applied to is the ask itself: nobody is asked twice.
+      if (reply.jobId && reply.personId && ACTIVE_STATUSES.includes(this.jobs.row(reply.jobId)!.status) && !this.outreach.forPerson(reply.personId).length) {
+        this.recordOutreach({ jobId: reply.jobId, personId: reply.personId, message: text, resume: reply.resume }, null)
+      }
+    })
+  }
+
+  /** How many jobs a run learned of a referral for, from an email or a message. */
+  referredBy(runId: number): number {
+    return new Set(this.activity.ofRun(runId).filter(row => row.jobId && ((row.kind === 'outreach' && row.toState === 'referred') || (row.kind === 'referral' && row.toState === 'new') || (row.kind === 'status' && row.toState === 'referred'))).map(row => row.jobId)).size
+  }
+
+  /** The conversations a run read, each with its job and the answer that waits for the user. */
+  readReplies(runId: number): ReadReply[] {
+    const waiting = new Map(this.replies.waiting().map(reply => [reply.conversationId, reply]))
+    return this.conversations.ofRun(runId).map(conversation => ({
+      conversation,
+      job: conversation.jobId ? this.jobs.row(conversation.jobId) : null,
+      isAsked: !!conversation.personId && this.outreach.forPerson(conversation.personId).length > 0,
+      reply: waiting.get(conversation.id) ?? null,
+    }))
   }
 
   /** You finished an application left for you: the job is applied, or referred when it was for a referral. */
@@ -512,6 +644,19 @@ export class Store {
 
     const left = this.routine.left().length
     if (left) needsYou.push({ id: 'left', icon: 'hand', title: `${left} ${left === 1 ? 'job' : 'jobs'} left for you`, body: 'Applications with a step only you can do', action: { label: 'Open', to: '#/tracker/left' } })
+    // People waiting for the user, before anything the app waits for.
+    const waiting = this.replies.waiting().slice(0, 5).map((reply): NeedsYou => {
+      const job = reply.jobId ? this.jobs.row(reply.jobId) : null
+      const isAsking = reply.kind === 'question'
+      return {
+        id: `reply-${reply.id}`,
+        icon: 'reply',
+        title: isAsking ? `${reply.name} asked you something` : `${reply.name}'s referral is not on your application`,
+        body: isAsking ? `${job ? `${job.company}, ${job.role}` : reply.headline}. A reply is ready` : `${job?.company ?? 'The site'} already had one from you`,
+        action: { label: isAsking ? 'Reply' : 'Open', to: job ? `#/job/${job.id}` : `#/reply/${reply.id}` },
+      }
+    })
+    needsYou.unshift(...waiting)
     const last = this.runs.last('routine')
     if (routine.enabled && last?.status === 'failed') {
       needsYou.push({ id: 'routine', icon: 'warning', title: 'The daily routine did not run', body: last.result ?? 'It stopped on an error', action: { label: 'Open', to: '#/routine' } })

@@ -12,6 +12,7 @@ import type {
   CompanyDetail,
   CompanyList,
   CompanyQuery,
+  Conversation,
   DataTopic,
   EmailRunDetail,
   EmailSettings,
@@ -32,6 +33,7 @@ import type {
   Profile,
   Referral,
   ReferralMessage,
+  Reply,
   ResumeImport,
   ResumeInfo,
   RunEvent,
@@ -46,7 +48,7 @@ import type {
   WorkMode,
 } from './types'
 
-/** One job's page: the job, its company, its history, who was asked about it, the applications sent for it, each with its form as it went, how each site was signed in to, and a referral's own link. */
+/** One job's page: the job, its company, its history, who was asked about it, the applications sent for it, each with its form as it went, how each site was signed in to, a referral's own link, and what was said about it on LinkedIn. */
 export type JobDetail = {
   job: Job
   company: Company
@@ -55,8 +57,14 @@ export type JobDetail = {
   activity: Activity[]
   outreach: JobOutreach[]
   applications: Application[]
+  /** When it was first applied to, before any referral. */
+  applied: string | null
   logins: JobLogin[]
   referral: Referral | null
+  /** What the people asked about it wrote back, and anyone who brought it. */
+  conversations: Conversation[]
+  /** Answers written for the user, waiting for them to send. */
+  replies: Reply[]
 }
 
 /** A past run: its line in history, every step, and, when its sessions were saved, the run as its screen showed it. */
@@ -136,6 +144,15 @@ export type JobAppApi = {
     /** Where a referral ask stands: you set it. */
     setState: (id: number, state: OutreachState) => Promise<void>
   }
+  replies: {
+    /** One answer waiting for you, with the conversation it is for. Null once it was sent or dismissed. */
+    get: (id: number) => Promise<{ reply: Reply; conversation: Conversation | null } | null>
+    /** Your changes to the draft. */
+    save: (id: number, draft: string) => Promise<void>
+    /** Sends it on LinkedIn, word for word. */
+    send: (id: number, text: string) => Promise<void>
+    dismiss: (id: number) => Promise<void>
+  }
   funded: {
     /** Funded startups at one stage; the Sent and Replied stages also list each message that went. */
     list: (query: FundedQuery) => Promise<FundedList>
@@ -189,6 +206,8 @@ export type JobAppApi = {
     /** The referral message to these people, about this job. */
     referral: (options: ReferralOptions) => Promise<number>
     checkAccepted: () => Promise<number>
+    /** Reads what people wrote on LinkedIn since the last look, and moves the tracker on. */
+    replies: () => Promise<number>
     /** The email check; `count` overrides the setting for this one check. */
     email: (options: { count?: number }) => Promise<number>
     /** One session per funding source: shortlists the startups that fit, and rules out the rest. */
@@ -303,6 +322,10 @@ export const CHANNELS = [
   'companies:neverShown',
   'companies:addNeverShow',
   'outreach:setState',
+  'replies:get',
+  'replies:save',
+  'replies:send',
+  'replies:dismiss',
   'funded:list',
   'funded:setStage',
   'funded:setStarred',
@@ -328,6 +351,7 @@ export const CHANNELS = [
   'flows:refreshPeople',
   'flows:referral',
   'flows:checkAccepted',
+  'flows:replies',
   'flows:email',
   'flows:fundingHunt',
   'flows:outreach',

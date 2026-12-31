@@ -26,9 +26,10 @@ export const applyPages = (): ApplyPages => ({ tried: new Set(), read: new Set()
 /**
  * Opens a posting's own apply page off the portal and reads it whole. That
  * page, not the portal's copy, is the final word on the job: portals keep
- * postings up after they close, and their facts drift.
+ * postings up after they close, and their facts drift. `isAllowed` holds it to
+ * certain links, such as those of the message being read.
  */
-export function applyPageTool(ctx: RunContext, pages: ApplyPages): AnyTool {
+export function applyPageTool(ctx: RunContext, pages: ApplyPages, isAllowed: (url: string) => boolean = () => true): AnyTool {
   return defineTool(
     'read_apply_page',
     "Open a posting's own apply page, off the portal (the company's site or its applicant tracking system, the link read_job gives), and read it whole: the URL it landed on after redirects, and its text. Read only: nothing on it is clicked, typed or sent.",
@@ -38,6 +39,7 @@ export function applyPageTool(ctx: RunContext, pages: ApplyPages): AnyTool {
         const target = url.trim()
         if (!/^https?:\/\//i.test(target)) return refuse('Give the full https link, as read_job gave it.')
         if (portalOf(target)) return refuse("That link is on a portal, not the company's own page: read it with the portal's read_job.")
+        if (!isAllowed(target)) return refuse('That link is not in what you are reading. Give one that is, as it is written there.')
         const key = linkKey(target)
         pages.tried.add(key)
         await ctx.chrome.openPage(target)

@@ -3,6 +3,7 @@ import type { JSX, ReactNode } from 'react'
 
 import {
   BuildingsIcon,
+  ChatTextIcon,
   ClockCounterClockwiseIcon,
   EnvelopeIcon,
   EyeSlashIcon,
@@ -40,6 +41,11 @@ export async function checkAccepted(): Promise<void> {
   if (await attempt(() => api.flows.checkAccepted())) go('/run')
 }
 
+/** Reads what people wrote on LinkedIn since the last look, then shows the run. */
+export async function readReplies(): Promise<void> {
+  if (await attempt(() => api.flows.replies())) go('/run')
+}
+
 type Command = { key: string; label: string; icon: ReactNode; shortcut?: string; run: () => void }
 
 const RUN: Command[] = [
@@ -52,6 +58,7 @@ const RUN: Command[] = [
   { key: 'email', label: 'Check email', icon: <EnvelopeIcon />, shortcut: 'E', run: () => go('/email') },
   { key: 'check', label: 'Check postings of found and applied jobs', icon: <ListChecksIcon />, run: () => void checkPostings([]) },
   { key: 'accepted', label: 'Check who accepted your requests', icon: <UserCheckIcon />, run: () => void checkAccepted() },
+  { key: 'replies', label: 'Read replies on LinkedIn', icon: <ChatTextIcon />, run: () => void readReplies() },
 ]
 
 const PAGES: Command[] = [

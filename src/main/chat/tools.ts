@@ -561,6 +561,12 @@ function runTools(deps: ChatToolDeps): AnyTool[] {
     ),
     defineTool('check_accepted', 'Read the newest LinkedIn connections and mark everyone who accepted a request. Sends nothing.', {}, () => guarded(async () => started(await flows.checkAccepted(), 'checking accepted requests'))),
     defineTool(
+      'read_replies',
+      'Read what people wrote on LinkedIn since the last look: moves referral asks on, adds jobs offered, and writes answers for the user to send. Sends nothing.',
+      {},
+      () => guarded(async () => started(await flows.replies(), 'reading LinkedIn replies')),
+    ),
+    defineTool(
       'check_email',
       'Read the newest emails in Gmail and move the tracker on: rejections, interviews, offers and replies. Sends nothing.',
       { count: z.number().int().optional().describe(`How many of the newest emails to read: ${EMAIL_COUNTS.join(', ')}. By default, the setting`) },

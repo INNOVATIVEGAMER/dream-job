@@ -451,6 +451,75 @@ export type Outreach = {
 /** An ask as a job's page lists it, with the person it went to. */
 export type JobOutreach = Outreach & { name: string; headline: string; profileUrl: string; current: boolean }
 
+/** One message of a conversation on LinkedIn. `at` is as exact as LinkedIn shows it. */
+export type ChatMessage = { by: 'you' | 'them'; at: string; text: string }
+
+/**
+ * What a conversation on LinkedIn came to: an answer from someone asked for a
+ * referral, a job someone offers, a scam, or nothing about jobs.
+ */
+export const MEANINGS = ['referred', 'will-refer', 'replied', 'filled', 'declined', 'left', 'opportunity', 'scam', 'other'] as const
+export type Meaning = (typeof MEANINGS)[number]
+
+export const MEANING_NAMES: Record<Meaning, string> = {
+  referred: 'Referred',
+  'will-refer': 'Will refer',
+  replied: 'Replied',
+  filled: 'Position filled',
+  declined: 'Declined',
+  left: 'Left',
+  opportunity: 'New job',
+  scam: 'Looks like a scam',
+  other: 'Not about a job',
+}
+
+/** A conversation on LinkedIn as the app last read it. */
+export type Conversation = {
+  id: number
+  /** LinkedIn's own id for it. */
+  thread: string
+  personId: number | null
+  /** The job it is about. */
+  jobId: number | null
+  name: string
+  headline: string
+  profileUrl: string | null
+  /** Oldest first. */
+  messages: ChatMessage[]
+  meaning: Meaning | null
+  /** What they said, in a line. */
+  note: string
+  readAt: string
+  runId: number | null
+}
+
+/** Where a conversation opens on LinkedIn. */
+export const threadLink = (thread: string): string => `https://www.linkedin.com/messaging/thread/${encodeURIComponent(thread)}/`
+
+/** `question` answers what someone asked; `referral` asks them to put their referral on the application the site already has. */
+export const REPLY_KINDS = ['question', 'referral'] as const
+export type ReplyKind = (typeof REPLY_KINDS)[number]
+
+/** An answer written for the user, waiting for them to send it. */
+export type Reply = {
+  id: number
+  kind: ReplyKind
+  personId: number | null
+  jobId: number | null
+  conversationId: number | null
+  name: string
+  headline: string
+  profileUrl: string | null
+  draft: string
+  /** It goes with the resume. */
+  resume: boolean
+  at: string
+  runId: number | null
+}
+
+/** What a draft leaves for the user to fill in: words in square brackets, such as "[expected pay]". */
+export const blanksIn = (draft: string): string[] => draft.match(/\[[^\]\n]{2,60}\]/g) ?? []
+
 /* ------------------------------------------------------------------ */
 /* Activity: what happened, and what caused it                         */
 /* ------------------------------------------------------------------ */
@@ -642,6 +711,7 @@ export const PORTAL_TOOLS: Record<Portal, PortalToolInfo[]> = {
     { name: 'send_blank_request', label: 'Send blank connection requests', detail: 'Never with a note', group: 'connect' },
     { name: 'list_new_connections', label: 'Check who accepted', detail: 'Reads your newest connections', group: 'connect' },
     { name: 'company_connections', label: 'Read your connections at a company', detail: 'Adds them, and marks accepted requests', group: 'connect' },
+    { name: 'read_conversation', label: 'Read your conversations', detail: 'What people wrote since the last look. LinkedIn then shows them as read', group: 'connect' },
     {
       name: 'send_referral_message',
       label: 'Send your referral message',
@@ -703,7 +773,7 @@ export type SiteState = { site: string; state: 'signed-in' | 'signed-out' | 'unk
 /* Runs                                                                */
 /* ------------------------------------------------------------------ */
 
-export const FLOWS = ['routine', 'hunt', 'apply', 'check', 'connect', 'referral', 'email', 'funding', 'outreach', 'send'] as const
+export const FLOWS = ['routine', 'hunt', 'apply', 'check', 'connect', 'replies', 'referral', 'email', 'funding', 'outreach', 'send'] as const
 export type Flow = (typeof FLOWS)[number]
 
 export const FLOW_NAMES: Record<Flow, string> = {
@@ -712,6 +782,7 @@ export const FLOW_NAMES: Record<Flow, string> = {
   apply: 'Apply',
   check: 'Posting checks',
   connect: 'Connection requests',
+  replies: 'LinkedIn replies',
   referral: 'Referral messages',
   email: 'Email check',
   funding: 'Funding hunt',
@@ -969,7 +1040,7 @@ export type RunState = {
 
 export type NeedsYou = {
   id: string
-  icon: 'sign-in' | 'users' | 'chat' | 'hand' | 'warning' | 'envelope'
+  icon: 'sign-in' | 'users' | 'chat' | 'reply' | 'hand' | 'warning' | 'envelope'
   title: string
   body: string
   action: { label: string; to: string }

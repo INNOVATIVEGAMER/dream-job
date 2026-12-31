@@ -41,9 +41,9 @@ export type FoundJob = {
   stage: string
   role: string
   portal: Source
-  /** The posting on its portal: no two jobs share one. */
-  portalLink: string
-  /** Where the application goes: the company's own page when applying leaves the portal. */
+  /** The posting on its portal: no two jobs share one. Null for a job someone offered. */
+  portalLink: string | null
+  /** Where the application goes: the company's own page when applying leaves the portal. "" when it is not known yet. */
   link: string
   /** The company's own id for the job, when the posting states it. */
   reqId: string | null
@@ -198,7 +198,7 @@ export class Jobs {
     return Number(result.lastInsertRowid)
   }
 
-  addFound(posting: FoundJob, runId: number | null): number {
+  addFound(posting: FoundJob, runId: number | null, text = `Found by a hunt on ${posting.portal}`): number {
     const companyId = this.companies.resolve(posting.company, posting.stage)
     const id = this.insert({
       company_id: companyId,
@@ -223,7 +223,7 @@ export class Jobs {
       notes: posting.notes,
       updated_at: now(),
     })
-    this.activity.add({ kind: 'status', jobId: id, toState: 'found', text: `Found by a hunt on ${posting.portal}`, runId })
+    this.activity.add({ kind: 'status', jobId: id, toState: 'found', text, runId })
     return id
   }
 
@@ -244,7 +244,7 @@ export class Jobs {
     return id
   }
 
-  addDiscarded(posting: DiscardedJob, runId: number | null): number {
+  addDiscarded(posting: DiscardedJob, runId: number | null, text = `Discarded by a hunt on ${posting.portal}: "${posting.line}"`): number {
     const companyId = this.companies.resolve(posting.company)
     const id = this.insert({
       company_id: companyId,
@@ -257,7 +257,7 @@ export class Jobs {
       discard_line: posting.line,
       updated_at: now(),
     })
-    this.activity.add({ kind: 'status', jobId: id, toState: 'discarded', text: `Discarded by a hunt on ${posting.portal}: "${posting.line}"`, runId })
+    this.activity.add({ kind: 'status', jobId: id, toState: 'discarded', text, runId })
     return id
   }
 

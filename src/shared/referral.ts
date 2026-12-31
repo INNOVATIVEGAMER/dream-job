@@ -42,6 +42,15 @@ export const isUndisclosed = (companyName: string): boolean => /^Undisclosed \(v
 /** Why nobody at an undisclosed company is reached, in one line for the screens and refusals. */
 export const UNDISCLOSED_WHY = "A recruiting firm posted this for a client it doesn't name, so there's nobody at the company hiring to reach"
 
+/** What to say to someone whose referral the site did not take, since it already had an application: it can still go on that one. */
+export function addReferralText(of: { name: string; company: string; applied: string | null; email: string | null; reqId: string | null }): string {
+  const where = [of.email ? `It is under ${of.email}` : '', of.reqId ? `${of.email ? 'job' : 'It is for job'} ${of.reqId}` : ''].filter(Boolean).join(', ')
+  return [
+    `Hi ${firstName(of.name)}, thank you again for the referral! ${of.company}'s site says it already has my application${of.applied ? ` from ${of.applied}` : ''}, so it won't take the new one.`,
+    `Could you ask HR to add your referral to that application?${where ? ` ${where}.` : ''}`,
+  ].join('\n\n')
+}
+
 /** A name's words in small letters, without titles in brackets or marks. */
 const nameWords = (name: string): string[] =>
   name

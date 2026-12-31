@@ -14,6 +14,7 @@ import { huntPlan, plannedSearches } from './hunt'
 import { outreachPlan, rewriteSpec } from './outreach'
 import { checkPostingsPlan, isCheckable } from './postings'
 import { checkSpec, connectPlan, peoplePlan, referralPlan } from './referral'
+import { repliesSpec } from './replies'
 import { resumeText } from './resume'
 import { sendSpec, sendSteps } from './send'
 
@@ -216,6 +217,12 @@ export class Flows {
     const funded = this.store.funded.detail(message.companyId)
     if (!company || !funded) throw new Error('That startup is no longer in Funded.')
     return this.engine.start(onePlan(rewriteSpec(this.store, message, company, funded, note)))
+  }
+
+  /** Reads what people wrote on LinkedIn since the last look. Nothing is sent: answers wait for the user. */
+  async replies(how: RunHow = {}): Promise<number> {
+    if (!this.store.settings.portals().linkedin.enabled) throw new Error('LinkedIn is turned off in Settings, Portals.')
+    return this.engine.start(onePlan(repliesSpec(this.store)), how)
   }
 
   async checkAccepted(how?: RunHow): Promise<number> {

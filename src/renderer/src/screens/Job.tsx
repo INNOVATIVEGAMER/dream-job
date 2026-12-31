@@ -7,12 +7,12 @@ import { isPortalLink } from '../../../shared/links'
 import { askBlock } from '../../../shared/profile'
 import { isUndisclosed, UNDISCLOSED_WHY } from '../../../shared/referral'
 import type { JobEdit } from '../../../shared/api'
-import { ACTIVE_STATUSES, APPLY_ROUTE_NAMES, OUTREACH_STATE_NAMES, OUTREACH_STATES, SOURCE_NAMES, SOURCES, STATUS_NAMES, STATUSES, WORK_MODE_NAMES, WORK_MODES } from '../../../shared/types'
-import type { Application, JobLogin, JobOutreach, OutreachState, PeopleCount, Source, WorkMode } from '../../../shared/types'
+import { ACTIVE_STATUSES, APPLY_ROUTE_NAMES, SOURCE_NAMES, SOURCES, STATUS_NAMES, STATUSES, WORK_MODE_NAMES, WORK_MODES } from '../../../shared/types'
+import type { Application, JobLogin, PeopleCount, Source, WorkMode } from '../../../shared/types'
 import { api } from '../lib/api'
 import { useData } from '../lib/data'
 import { useExperience } from '../lib/experience'
-import { capitalize, day, initials, plural } from '../lib/format'
+import { capitalize, day, plural } from '../lib/format'
 import { go } from '../lib/router'
 import { useAppStatus } from '../lib/status'
 import { ActivityTimeline } from '../ui/activity'
@@ -21,8 +21,6 @@ import { attempt, DetailLayout, ErrorNote, Group, Hidden, Loading, Numbers, Page
 import { Choice } from '../ui/fields'
 import { checkNumber, InlineCompany, InlineField, InlineLink, InlineNotes } from '../ui/inline'
 import {
-  Avatar,
-  AvatarFallback,
   Button,
   Collapsible,
   CollapsibleContent,
@@ -31,18 +29,10 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
   Separator,
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
 } from '../ui/nx'
 import { AskReferralDialog } from './AskReferral'
+import { OutreachTable } from './job/Outreach'
 import { linkText, ReferralSection } from './job/Referral'
 import { SignIn, SignIns } from './job/SignIn'
 import { FormView } from './run/Form'
@@ -53,56 +43,10 @@ const ON_PORTAL: Record<string, string> = { 'easy-apply': 'Easy Apply', wellfoun
 const STATUS_OPTIONS = STATUSES.map(status => ({ value: status, label: STATUS_NAMES[status] }))
 const MODE_OPTIONS = WORK_MODES.map(mode => ({ value: mode, label: WORK_MODE_NAMES[mode] }))
 const SOURCE_OPTIONS = SOURCES.map(source => ({ value: source, label: SOURCE_NAMES[source] }))
-const OUTREACH_OPTIONS = OUTREACH_STATES.map(state => ({ value: state, label: OUTREACH_STATE_NAMES[state] }))
 
 /** "4 connected · 1 request sent", or "no people yet". */
 const peopleLine = (people: PeopleCount): string =>
   people.connected || people.requested ? `${people.connected} connected · ${people.requested} ${people.requested === 1 ? 'request' : 'requests'} sent` : 'no people yet'
-
-/** One ask: who, when, where it stands (you set it), and the message as it went. */
-function AskRow({ ask }: { ask: JobOutreach }): JSX.Element {
-  return (
-    <TableRow>
-      <TableCell>
-        <div className={`nx:flex nx:items-center nx:gap-2 nx:min-w-0 ${ask.current ? '' : 'nx:opacity-64'}`}>
-          <Avatar size="xs">
-            <AvatarFallback>{initials(ask.name)}</AvatarFallback>
-          </Avatar>
-          <div className="nx:flex nx:flex-col nx:min-w-0">
-            <span className="nx:typography-label-default nx:whitespace-nowrap">{ask.name}</span>
-            <span className="nx:typography-body-small nx:text-muted-foreground nx:truncate">{ask.current ? ask.headline : `Left · ${ask.headline}`}</span>
-          </div>
-        </div>
-      </TableCell>
-      <TableCell className="nx:typography-body-small nx:text-muted-foreground nx:tabular-nums nx:whitespace-nowrap">{day(ask.sent)}</TableCell>
-      <TableCell>
-        <Choice
-          value={ask.state}
-          options={OUTREACH_OPTIONS}
-          size="sm"
-          variant="borderless"
-          ariaLabel={`Where the ask to ${ask.name} stands`}
-          onChange={state => void attempt(() => api.outreach.setState(ask.id, state as OutreachState))}
-        />
-      </TableCell>
-      <TableCell className="nx:text-end">
-        <Popover>
-          <PopoverTrigger asChild>
-            <Button variant="ghost" size="icon-sm" aria-label={`Read the message to ${ask.name}`}>
-              <ChatTextIcon />
-            </Button>
-          </PopoverTrigger>
-          <PopoverContent align="end" className="nx:w-96">
-            <div className="nx:flex nx:flex-col nx:gap-2">
-              <span className="nx:typography-body-small nx:whitespace-pre-wrap">{ask.message}</span>
-              <span className="nx:typography-body-small nx:text-muted-foreground">{ask.resume ? 'Sent with your resume' : 'Sent without your resume'}</span>
-            </div>
-          </PopoverContent>
-        </Popover>
-      </TableCell>
-    </TableRow>
-  )
-}
 
 /** One application that went out: when, where, who pressed the last button, how its site was signed in to, and its form as it was sent, a click away. */
 function SentApplication({ application, logins }: { application: Application; logins: JobLogin[] }): JSX.Element {
@@ -164,9 +108,7 @@ export function JobScreen({ id }: { id: number }): JSX.Element {
     )
   }
 
-  const { company, people, outreach, activity, companyJobs, applications, logins, referral } = detail.data
-  // When the user first applied, before any referral: from the application, or from history for one sent before those were kept.
-  const firstSent = [...applications].reverse().find(application => application.referredBy === null)?.sent ?? [...activity].reverse().find(row => row.kind === 'status' && row.toState === 'applied')?.at ?? null
+  const { company, people, outreach, activity, companyJobs, applications, applied, logins, referral, conversations, replies } = detail.data
   // Sites signed in to for an application that has not gone out, each as it was last time.
   const sentIn = new Set(applications.map(application => application.runId))
   const sentHosts = new Set(logins.filter(login => sentIn.has(login.runId)).map(login => login.host))
@@ -275,7 +217,7 @@ export function JobScreen({ id }: { id: number }): JSX.Element {
                 ]}
               />
             </div>
-            {referral && <ReferralSection referral={referral} job={job} applied={firstSent} onApply={() => void apply()} />}
+            {referral && <ReferralSection referral={referral} job={job} applied={applied} onApply={() => void apply()} />}
             {job.scoreReasons.length > 0 && (
               <Group title={`Why it scored ${job.score ?? ''}`}>
                 <ul className="nx:m-0 nx:p-0 nx:list-none nx:flex nx:flex-col">
@@ -288,33 +230,14 @@ export function JobScreen({ id }: { id: number }): JSX.Element {
                 </ul>
               </Group>
             )}
-            {isActive || outreach.length > 0 ? (
+            {isActive || outreach.length + conversations.length + replies.length > 0 ? (
               <Group title="Outreach" action={askButton}>
-                {outreach.length === 0 ? (
+                {outreach.length + conversations.length + replies.length === 0 ? (
                   <span className="nx:typography-body-small nx:text-muted-foreground">
                     No one asked yet. At {company.name}: {peopleLine(people)}.
                   </span>
                 ) : (
-                  <div className="nx:flex nx:flex-col nx:gap-2">
-                    <Table aria-label="Outreach for this job" density="compact">
-                      <TableHeader>
-                        <TableRow>
-                          <TableHead>Person</TableHead>
-                          <TableHead>Asked</TableHead>
-                          <TableHead>Where it stands</TableHead>
-                          <TableHead>
-                            <Hidden>Message</Hidden>
-                          </TableHead>
-                        </TableRow>
-                      </TableHeader>
-                      <TableBody>
-                        {outreach.map(ask => (
-                          <AskRow key={ask.id} ask={ask} />
-                        ))}
-                      </TableBody>
-                    </Table>
-                    <span className="nx:typography-body-small nx:text-muted-foreground">You set where each ask stands. The email check leaves these alone.</span>
-                  </div>
+                  <OutreachTable outreach={outreach} conversations={conversations} replies={replies} />
                 )}
               </Group>
             ) : (

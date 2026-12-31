@@ -13,6 +13,7 @@ import { HuntStart } from './screens/HuntStart'
 import { JobScreen } from './screens/Job'
 import { NeverShow } from './screens/NeverShow'
 import { Onboarding } from './screens/onboarding/Onboarding'
+import { ReplyScreen } from './screens/ReplyScreen'
 import { RoutineScreen } from './screens/Routine'
 import { RunScreen } from './screens/run/RunScreen'
 import { Runs } from './screens/Runs'
@@ -38,6 +39,8 @@ function Screen({ route }: { route: string[] }): JSX.Element {
       return first ? <EmailDone runId={Number(first)} /> : <EmailStart />
     case 'routine':
       return <RoutineScreen id={null} />
+    case 'reply':
+      return <ReplyScreen id={Number(first)} />
     case 'run':
       return <RunScreen />
     case 'runs':

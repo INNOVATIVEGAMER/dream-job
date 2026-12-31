@@ -63,13 +63,15 @@ It finds who you know, connects with who you don't, then asks in your own words.
 
 Blank connection requests to up to 10 new people per company, never with a note: people who do the same kind of work, those who lead them, and a few recruiters. Nobody is asked until the app is sure which LinkedIn page is the company's. Once they accept, your saved referral message goes word for word to the people you pick. No ask goes out for a job more than a year past your experience, or where a recruiting firm doesn't name who is hiring.
 
-When a company emails you a link because someone referred you, the app applies through that link and says who referred you. If the company already has your application, nothing is withdrawn.
+It reads what they write back on LinkedIn: who referred you, who will, who has left, and whether the job is filled. When someone asks you something, a reply is written from your saved answers and waits on the job's page: you change it if you like, and press Send. A job a recruiter offers goes through the same checks as one a hunt finds. Scams are marked, and never answered.
+
+When a company emails you a link because someone referred you, the app applies through that link and says who referred you. If the company already has your application, nothing is withdrawn: it writes a message asking the person to add their referral to it.
 
 ## Or let it run every day.
 
 Set a time in Settings, Daily routine, and it does the whole search on its own, without asking you.
 
-It checks your email, sees who accepted your requests, sends your referral message, hunts, applies to every job it found, and sends connection requests at those companies. Referral messages are spread out: companies take turns, two a day at most each. Requests stop at the number you set, or when LinkedIn says you reached its limit.
+It checks your email, sees who accepted your requests, reads the replies on LinkedIn, sends your referral message, hunts, applies to every job it found, and sends connection requests at those companies. Referral messages are spread out: companies take turns, two a day at most each. Requests stop at the number you set, or when LinkedIn says you reached its limit.
 
 It is off until you turn it on. The app has to be open: with the routine on, the installed app opens when you log in and stays open with its window closed. It can have your Mac wake itself a minute before, as long as the lid is open; macOS asks for your password once. If the Mac is asleep or offline at the time, it starts once it is awake and online, later the same day. If it falls asleep or the internet drops partway, the routine waits and then goes on.
 
@@ -99,7 +101,8 @@ Cmd J opens a chat on any screen. It reads your tracker, changes statuses and no
 
 - Applications go out without a review: starting an apply run, or turning on the daily routine, is your go-ahead. Stop a run, or discard one job in it, at any time.
 - It never solves a CAPTCHA, never enters payment details or an ID, never types your own passwords, and never guesses an answer about you. A job that needs one of these is left for you.
-- Claude writes to people in two ways only: your saved referral message, word for word, and emails to people at funded startups, each one read and approved by you first.
+- Claude writes to people in three ways only: your saved referral message, word for word; replies on LinkedIn, which go only when you press Send; and emails to people at funded startups, each one read and approved by you first.
+- Reading a conversation on LinkedIn marks it as read there. A chat that is not about a job is not kept.
 - Sending from Gmail is off until you turn it on. Until then the app fills in each approved email and you press Send.
 
 ## Read this first: the risks

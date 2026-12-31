@@ -559,6 +559,44 @@ const MIGRATIONS: Migration[] = [
     `)
     addColumns(db, 'applications', { referred_by: 'TEXT' })
   },
+
+  // Conversations on LinkedIn as the app read them, and the answers written for the user to send.
+  db =>
+    db.exec(`
+      CREATE TABLE conversations (
+        id INTEGER PRIMARY KEY,
+        thread TEXT NOT NULL UNIQUE,
+        person_id INTEGER REFERENCES people (id),
+        job_id INTEGER REFERENCES jobs (id) ON DELETE SET NULL,
+        name TEXT NOT NULL,
+        headline TEXT NOT NULL DEFAULT '',
+        profile_url TEXT,
+        messages TEXT NOT NULL DEFAULT '[]',
+        seen TEXT NOT NULL DEFAULT '',
+        meaning TEXT,
+        note TEXT NOT NULL DEFAULT '',
+        read_at TEXT NOT NULL,
+        run_id INTEGER
+      );
+      CREATE INDEX conversations_person ON conversations (person_id);
+      CREATE INDEX conversations_job ON conversations (job_id);
+      CREATE INDEX conversations_run ON conversations (run_id);
+
+      CREATE TABLE replies (
+        id INTEGER PRIMARY KEY,
+        kind TEXT NOT NULL,
+        person_id INTEGER REFERENCES people (id),
+        job_id INTEGER REFERENCES jobs (id) ON DELETE CASCADE,
+        conversation_id INTEGER REFERENCES conversations (id),
+        draft TEXT NOT NULL,
+        resume INTEGER NOT NULL DEFAULT 0,
+        state TEXT NOT NULL DEFAULT 'waiting',
+        at TEXT NOT NULL,
+        done TEXT,
+        run_id INTEGER
+      );
+      CREATE INDEX replies_state ON replies (state);
+    `),
 ]
 
 type StepRow = { id: number; at: string; kind: string; text: string }

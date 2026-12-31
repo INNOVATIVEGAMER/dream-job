@@ -1,14 +1,15 @@
 /** The daily routine: its settings, its steps, and what it leaves for the user. */
 
-import type { JobRow, LaneStatus, RunStatus } from './types'
+import type { Conversation, JobRow, LaneStatus, Reply, RunStatus } from './types'
 
 /** The steps, in the order they run. */
-export const ROUTINE_STEPS = ['email', 'accepted', 'referral', 'hunt', 'apply', 'connect'] as const
+export const ROUTINE_STEPS = ['email', 'accepted', 'replies', 'referral', 'hunt', 'apply', 'connect'] as const
 export type RoutineStepKey = (typeof ROUTINE_STEPS)[number]
 
 export const ROUTINE_STEP_NAMES: Record<RoutineStepKey, string> = {
   email: 'Check email',
   accepted: 'Refresh connections',
+  replies: 'Read replies',
   referral: 'Referral messages',
   hunt: 'Hunt',
   apply: 'Apply',
@@ -92,8 +93,11 @@ export type LeftJob = {
   hasTab: boolean
 }
 
-/** `tried` is every job its apply step took on, `applied` those that went out. */
-export type RoutineDetail = { routine: RoutineState; tried: JobRow[]; applied: JobRow[]; left: LeftJob[] }
+/** A conversation a routine read, with the job it is about, whether that person was asked for a referral, and the answer waiting for the user. */
+export type ReadReply = { conversation: Conversation; job: JobRow | null; isAsked: boolean; reply: Reply | null }
+
+/** `tried` is every job its apply step took on, `applied` those that went out, `replies` the conversations it read. */
+export type RoutineDetail = { routine: RoutineState; tried: JobRow[]; applied: JobRow[]; left: LeftJob[]; replies: ReadReply[] }
 
 /** An account the app made, or signed in to with Google, on a company's careers site. */
 export type SiteAccount = { id: number; host: string; email: string; how: 'password' | 'google'; made: string; used: string }

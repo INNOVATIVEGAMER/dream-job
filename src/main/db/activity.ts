@@ -90,6 +90,11 @@ export class ActivityLog {
     return this.list('email_id IN (SELECT id FROM emails WHERE run_id = ?)', [runId], 500).reverse()
   }
 
+  /** Everything one run did that still stands. */
+  ofRun(runId: number): Activity[] {
+    return this.list('run_id = ? AND undone_at IS NULL', [runId], 1000)
+  }
+
   /** When a request to this person went: their first request-sent row. */
   requestedOn(personId: number): string | null {
     const row = this.db.prepare("SELECT MIN(at) AS at FROM activity WHERE person_id = ? AND kind = 'request-sent'").get(personId) as { at: string | null }
