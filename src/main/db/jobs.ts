@@ -122,10 +122,10 @@ export class Jobs {
     return this.rows('j.id IN (SELECT job_id FROM run_lanes WHERE run_id = ?)', [runId], 'j.score DESC, j.id ASC')
   }
 
-  /** The jobs a run applied to: their applied row names the run, or, past that status already, the application it sent. Best score first. */
+  /** The jobs a run applied to: a row that takes them from found to applied names the run, or, past that already, the application it sent. Best score first. */
   appliedByRun(runId: number): JobRow[] {
     return this.rows(
-      "(j.id IN (SELECT job_id FROM activity WHERE run_id = ? AND kind = 'status' AND to_state = 'applied') OR j.id IN (SELECT job_id FROM applications WHERE run_id = ?))",
+      "(j.id IN (SELECT job_id FROM activity WHERE run_id = ? AND kind = 'status' AND to_state = 'applied' AND COALESCE(from_state, 'found') = 'found') OR j.id IN (SELECT job_id FROM applications WHERE run_id = ?))",
       [runId, runId],
       'j.score DESC, j.id ASC',
     )
