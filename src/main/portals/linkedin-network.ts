@@ -445,11 +445,11 @@ export async function sendLinkedInMessage(ctx: RunContext, person: { name: strin
 
 /**
  * Puts a message in the open box of this person's conversation, word for
- * word, with the resume when one is given, and sends it. `shownFirst` is the
+ * word, with a PDF when one is given, and sends it. `shownFirst` is the
  * first name LinkedIn shows beside the box. Answers null once LinkedIn shows
  * it sent, or why it did not go.
  */
-export async function typeAndSend(ctx: RunContext, name: string, shownFirst: string, message: string, resume: string | null): Promise<string | null> {
+export async function typeAndSend(ctx: RunContext, name: string, shownFirst: string, message: string, attachment: string | null): Promise<string | null> {
   const editor = await ctx.chrome.evaluate<Editor>(EDITOR_SCRIPT(shownFirst))
   if (!editor.found) return `The message box to ${name} closed before the message went in. Skipped.`
   if (linesOf(editor.text ?? '').length) return `There is an unsent draft to ${name} in LinkedIn. It is the user's: left as it is, and skipped.`
@@ -468,21 +468,21 @@ export async function typeAndSend(ctx: RunContext, name: string, shownFirst: str
     return 'The message box did not hold the approved wording exactly, so nothing was sent. Skipped.'
   }
 
-  if (resume) {
-    const file = basename(resume)
-    await ctx.chrome.setFilesAt(`(() => { const { box } = ${BOX}; return box && (box.querySelector('input[type="file"][accept*=".pdf"]') || box.querySelector('input[type="file"]')); })()`, [resume])
+  const file = attachment ? basename(attachment) : ''
+  if (attachment) {
+    await ctx.chrome.setFilesAt(`(() => { const { box } = ${BOX}; return box && (box.querySelector('input[type="file"][accept*=".pdf"]') || box.querySelector('input[type="file"]')); })()`, [attachment])
     // The preview may cut a long name short: its start, or the .pdf, shows it attached.
     const shownAs = [file, file.slice(0, 15), '.pdf'].map(text => JSON.stringify(text)).join(', ')
     if (!(await waitFor(ctx, `(() => { const text = ((${BOX}).box?.innerText || ''); return [${shownAs}].some(part => text.includes(part)); })()`, 20_000))) {
       await clearBox(ctx)
-      return 'The resume did not attach, so nothing was sent. Skipped.'
+      return `${file} did not attach, so nothing was sent. Skipped.`
     }
     await sleep(800)
   }
-  // The preview shows before the resume is up, and Send stays off until it is.
+  // The preview shows before the file is up, and Send stays off until it is.
   if (!(await waitFor(ctx, `(${BOX_SCRIPT}).send`, SEND_MS))) {
     await clearBox(ctx)
-    return resume ? 'The resume did not finish uploading, so nothing was sent. Skipped.' : 'Send was not ready, so nothing was sent. Skipped.'
+    return attachment ? `${file} did not finish uploading, so nothing was sent. Skipped.` : 'Send was not ready, so nothing was sent. Skipped.'
   }
   box = await ctx.chrome.evaluate<Box>(BOX_SCRIPT)
   if (!box.send) return 'Send was not ready, so nothing was sent. Skipped.'

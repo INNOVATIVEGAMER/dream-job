@@ -1,22 +1,84 @@
 import { useState } from 'react'
 import type { JSX } from 'react'
 
-import { ArrowSquareOutIcon, PaperPlaneTiltIcon } from '@phosphor-icons/react'
+import { ArrowSquareOutIcon, FilePdfIcon, PaperclipIcon, PaperPlaneTiltIcon, TrashIcon } from '@phosphor-icons/react'
 
 import { FOLLOW_UP_DAYS, MOST_FOLLOW_UPS } from '../../../../shared/following'
 import { firstName } from '../../../../shared/referral'
 import { blanksIn, threadLink } from '../../../../shared/types'
-import type { ChatMessage, Conversation, Reply } from '../../../../shared/types'
+import type { Attachable, ChatMessage, Conversation, Reply } from '../../../../shared/types'
 import { api } from '../../lib/api'
+import { useData } from '../../lib/data'
 import { initials, when } from '../../lib/format'
 import { dueText } from '../../lib/steps'
 import { attempt } from '../../ui/common'
-import { Avatar, AvatarFallback, Badge, Button, Spinner, Textarea } from '../../ui/nx'
+import {
+  Attachment,
+  AttachmentActions,
+  AttachmentContent,
+  AttachmentDescription,
+  AttachmentMedia,
+  AttachmentTitle,
+  Avatar,
+  AvatarFallback,
+  Badge,
+  Button,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+  Spinner,
+  Textarea,
+} from '../../ui/nx'
 
 /** What they wrote since the user last did: the messages an answer is for. */
 function lastWords(messages: readonly ChatMessage[]): ChatMessage[] {
   const since = messages.slice(messages.map(message => message.by).lastIndexOf('you') + 1)
   return since.length ? since : messages.filter(message => message.by === 'them').slice(-1)
+}
+
+/** The PDF that goes with an answer, to take off or replace; or, with none, a way to attach one. */
+function Attached({ reply, isDisabled }: { reply: Reply; isDisabled: boolean }): JSX.Element {
+  const settings = useData(() => api.settings.get(), [], ['settings'])
+  const resume = settings.data?.resume ?? null
+  const attach = (what: Attachable): void => void attempt(() => api.replies.attach(reply.id, what))
+  if (!reply.file && !reply.resume) {
+    return (
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button variant="outline" size="sm" className="nx:self-start" startIcon={<PaperclipIcon />} disabled={isDisabled}>
+            Attach
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="start">
+          <DropdownMenuItem disabled={!resume} onSelect={() => attach('resume')}>
+            Your resume
+          </DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => attach('file')}>Another PDF</DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    )
+  }
+  const name = reply.file ? (reply.file.split(/[\\/]/).pop() ?? '') : (resume?.fileName ?? 'Your resume')
+  return (
+    <Attachment size="sm">
+      <AttachmentMedia variant="icon">
+        <FilePdfIcon />
+      </AttachmentMedia>
+      <AttachmentContent>
+        <AttachmentTitle>{name}</AttachmentTitle>
+        <AttachmentDescription>{reply.file ? 'Picked by you' : 'Your resume'}</AttachmentDescription>
+      </AttachmentContent>
+      <AttachmentActions>
+        <Button variant="ghost" size="sm" disabled={isDisabled} onClick={() => attach('file')}>
+          Replace
+        </Button>
+        <Button variant="ghost" size="icon-sm" disabled={isDisabled} aria-label={`Send without ${name}`} onClick={() => attach('none')}>
+          <TrashIcon />
+        </Button>
+      </AttachmentActions>
+    </Attachment>
+  )
 }
 
 /** Someone waits for the user: what they said, and an answer to change, send or dismiss. Nothing goes until Send is pressed. */
@@ -33,9 +95,9 @@ export function ReplyBox({ reply, conversation }: { reply: Reply; conversation: 
     await attempt(() => api.replies.send(reply.id, text), `Sent to ${reply.name}`)
     setIsSending(false)
   }
-  const foot = blanks.length
-    ? `Fill in ${blanks.join(' and ')} first`
-    : [isFollowUp ? [due.isLate ? due.text : '', 'written from this chat'].filter(Boolean).join(', ').replace(/^w/, 'W') : isAnswer ? 'Written from your saved answers and this job' : 'Written from this job', reply.resume ? 'goes with your resume' : ''].filter(Boolean).join(', ')
+  const isMissing = !reply.resume && !reply.file && /\battach(ed|ing|ment)\b/i.test(text)
+  const written = isFollowUp ? (due.isLate ? `${due.text}, written from this chat` : 'Written from this chat') : isAnswer ? 'Written from your saved answers and this job' : 'Written from this job'
+  const foot = blanks.length ? `Fill in ${blanks.join(' and ')} first` : isMissing ? 'It mentions an attachment, and nothing is attached' : written
   return (
     <div className="nx:flex nx:flex-col nx:gap-3 nx:p-4 nx:rounded-md nx:border-default nx:border-border-default nx:bg-container">
       <div className="nx:flex nx:items-center nx:gap-2">
@@ -69,6 +131,7 @@ export function ReplyBox({ reply, conversation }: { reply: Reply; conversation: 
           onBlur={() => text !== reply.draft && void attempt(() => api.replies.save(reply.id, text))}
         />
       </div>
+      <Attached reply={reply} isDisabled={isSending} />
       <div className="nx:flex nx:flex-wrap nx:items-center nx:gap-2">
         <span className="nx:grow nx:basis-[200px] nx:typography-body-small nx:text-muted-foreground">{foot}</span>
         <div className="nx:flex nx:flex-wrap nx:items-center nx:justify-end nx:gap-2 nx:ml-auto">

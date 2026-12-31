@@ -1,3 +1,6 @@
+import { copyFileSync, existsSync, mkdirSync, rmSync } from 'node:fs'
+import { basename, dirname, join } from 'node:path'
+
 import { blanksIn } from '../shared/types'
 import type { DataTopic } from '../shared/types'
 import type { ChromeController, Tab } from './browser/chrome'
@@ -35,6 +38,31 @@ export class ReplySender {
     return mine
   }
 
+  /** Changes what goes with an answer: the resume, a copy of the PDF at `source`, or nothing. */
+  attach(id: number, what: 'resume' | 'none' | { source: string }): void {
+    const { store } = this.deps
+    if (!store.replies.get(id)) throw new Error('That answer was sent or dismissed already.')
+    if (what === 'resume' && !store.settings.resume()) throw new Error('There is no resume in Settings yet.')
+    this.dropFile(id)
+    let file: string | null = null
+    if (typeof what === 'object') {
+      // A copy, so it still goes when the original is moved, and Chrome can read it wherever it was.
+      mkdirSync(this.folder(id), { recursive: true })
+      file = join(this.folder(id), basename(what.source))
+      copyFileSync(what.source, file)
+    }
+    store.replies.attach(id, { resume: what === 'resume', file })
+  }
+
+  /** Deletes the copy of a PDF kept for an answer, once it is not needed. */
+  dropFile(id: number): void {
+    rmSync(this.folder(id), { recursive: true, force: true })
+  }
+
+  private folder(id: number): string {
+    return join(dirname(this.deps.resumePath), 'attach', `reply-${id}`)
+  }
+
   private async go(id: number, text: string): Promise<void> {
     const { store, chrome, ensureChrome } = this.deps
     const reply = store.replies.get(id)
@@ -50,14 +78,16 @@ export class ReplySender {
     const tab = await chrome.openTab()
     try {
       const ctx = this.context(tab)
-      const resume = reply.resume ? namedResume(ctx) : null
-      if (reply.resume && !resume) throw new Error('This goes with your resume, and there is none in Settings.')
+      const file = reply.file ?? (reply.resume ? namedResume(ctx) : null)
+      if (reply.resume && !file) throw new Error('This goes with your resume, and there is none in Settings.')
+      if (reply.file && !existsSync(reply.file)) throw new Error(`${basename(reply.file)} is gone. Attach it again.`)
       const last = conversation?.messages.filter(message => message.by === 'them').at(-1)?.text ?? null
       const problem = conversation
-        ? await answerConversation(ctx, { thread: conversation.thread, name: conversation.name, last }, text, resume)
-        : await sendLinkedInMessage(ctx, { name: reply.name, profileUrl: reply.profileUrl! }, text, resume)
+        ? await answerConversation(ctx, { thread: conversation.thread, name: conversation.name, last }, text, file)
+        : await sendLinkedInMessage(ctx, { name: reply.name, profileUrl: reply.profileUrl! }, text, file)
       if (problem) throw new Error(forUser(problem))
       store.answered(id, text)
+      this.dropFile(id)
     } finally {
       await tab.close().catch(() => undefined)
     }

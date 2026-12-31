@@ -126,7 +126,7 @@ export class Conversations {
 type ReplyRow = Omit<Reply, 'resume'> & { resume: number }
 
 const REPLY = `r.id, r.kind, r.person_id AS personId, r.job_id AS jobId, r.conversation_id AS conversationId, COALESCE(p.name, v.name) AS name,
-  COALESCE(NULLIF(v.headline, ''), p.headline, '') AS headline, COALESCE(p.profile_url, v.profile_url) AS profileUrl, r.draft, r.resume, r.at, r.run_id AS runId, o.id AS askId, o.next_on AS due, COALESCE(o.follow_ups, 0) AS followUps`
+  COALESCE(NULLIF(v.headline, ''), p.headline, '') AS headline, COALESCE(p.profile_url, v.profile_url) AS profileUrl, r.draft, r.resume, r.file, r.at, r.run_id AS runId, o.id AS askId, o.next_on AS due, COALESCE(o.follow_ups, 0) AS followUps`
 const REPLY_FROM = 'replies r LEFT JOIN people p ON p.id = r.person_id LEFT JOIN conversations v ON v.id = r.conversation_id LEFT JOIN outreach o ON o.person_id = r.person_id AND o.job_id = r.job_id'
 
 /**
@@ -189,6 +189,11 @@ export class Replies {
   /** The user's own words in place of the draft. */
   edit(id: number, draft: string): void {
     this.db.prepare("UPDATE replies SET draft = ? WHERE id = ? AND state = 'waiting'").run(draft, id)
+  }
+
+  /** What goes with it: the resume, another PDF by its path, or nothing. */
+  attach(id: number, what: { resume: boolean; file: string | null }): void {
+    this.db.prepare("UPDATE replies SET resume = ?, file = ? WHERE id = ? AND state = 'waiting'").run(what.resume ? 1 : 0, what.file, id)
   }
 
   finish(id: number, state: 'sent' | 'dismissed'): void {

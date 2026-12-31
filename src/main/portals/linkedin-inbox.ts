@@ -276,12 +276,12 @@ export async function profileAddress(ctx: RunContext, link: string): Promise<str
  * not go when they have written since `last`, the last words the user saw.
  * Answers null once LinkedIn shows it sent, or why it did not go.
  */
-export async function answerConversation(ctx: RunContext, to: { thread: string; name: string; last: string | null }, text: string, resume: string | null): Promise<string | null> {
+export async function answerConversation(ctx: RunContext, to: { thread: string; name: string; last: string | null }, text: string, file: string | null): Promise<string | null> {
   await ctx.chrome.openPage(threadLink(to.thread))
   if (await ctx.chrome.evaluate<boolean>(SIGNED_OUT)) return "LinkedIn is signed out in the app's Chrome."
   const open = await readThread(ctx, to.name)
   if (!open || open.thread !== to.thread) return `The conversation with ${to.name} did not open. Try again in a moment.`
   const newest = open.messages.filter(message => message.by === 'them').at(-1)?.text ?? null
   if (to.last !== null && newest !== to.last) return `${firstName(to.name)} has written something new since. Read it on LinkedIn first: the next routine reads it too.`
-  return typeAndSend(ctx, to.name, to.name.split(' ')[0] ?? to.name, text, resume)
+  return typeAndSend(ctx, to.name, to.name.split(' ')[0] ?? to.name, text, file)
 }

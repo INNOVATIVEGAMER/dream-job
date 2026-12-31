@@ -3,6 +3,7 @@ import type { FollowedJob, NextStep } from './following'
 import type { FundedList, FundedMessageRow, FundedQuery, FundedRun, FundedSettings, FundingHuntOptions, MessageEdit } from './funded'
 import type {
   Activity,
+  Attachable,
   Application,
   AppStatus,
   BrowserInfo,
@@ -160,6 +161,8 @@ export type JobAppApi = {
     get: (id: number) => Promise<{ reply: Reply; conversation: Conversation | null } | null>
     /** Your changes to the draft. */
     save: (id: number, draft: string) => Promise<void>
+    /** What goes with it: your resume, a PDF you pick now, or nothing. */
+    attach: (id: number, what: Attachable) => Promise<void>
     /** Sends it on LinkedIn, word for word. */
     send: (id: number, text: string) => Promise<void>
     dismiss: (id: number) => Promise<void>
@@ -341,6 +344,7 @@ export const CHANNELS = [
   'outreach:followUp',
   'replies:get',
   'replies:save',
+  'replies:attach',
   'replies:send',
   'replies:dismiss',
   'replies:wait',

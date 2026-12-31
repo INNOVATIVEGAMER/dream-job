@@ -63,7 +63,7 @@ It finds who you know, connects with who you don't, then asks in your own words.
 
 Blank connection requests to up to 10 new people per company, never with a note: people who do the same kind of work, those who lead them, and a few recruiters. Nobody is asked until the app is sure which LinkedIn page is the company's. Once they accept, your saved referral message goes word for word to the people you pick. No ask goes out for a job more than a year past your experience, or where a recruiting firm doesn't name who is hiring.
 
-It reads what they write back on LinkedIn: who referred you, who will, who has left, and whether the job is filled. When someone asks you something, a reply is written from your saved answers and waits on the job's page: you change it if you like, and press Send. A job a recruiter offers goes through the same checks as one a hunt finds. Scams are marked, and never answered.
+It reads what they write back on LinkedIn: who referred you, who will, who has left, and whether the job is filled. When someone asks you something, a reply is written from your saved answers and waits on the job's page: you change it or what is attached if you like, and press Send. A job a recruiter offers goes through the same checks as one a hunt finds. Scams are marked, and never answered.
 
 While someone is helping, the job sits in Following up, with what is open, whose move it is and by when. The date is the one they gave, or five days after the last message. When it passes with no word, a follow-up is written from that chat for you to send, two at most. Meanwhile nobody new there is asked about the job.
 

@@ -526,6 +526,8 @@ export type Reply = {
   draft: string
   /** It goes with the resume. */
   resume: boolean
+  /** It goes with another PDF the user picked, in place of the resume: where the app keeps its copy. */
+  file: string | null
   at: string
   runId: number | null
   /** For a follow-up: the ask it is about, when it was due, and how many went before it. */
@@ -533,6 +535,10 @@ export type Reply = {
   due: string | null
   followUps: number
 }
+
+/** What can go with an answer: the saved resume, another PDF, or nothing. */
+export const ATTACHABLE = ['resume', 'file', 'none'] as const
+export type Attachable = (typeof ATTACHABLE)[number]
 
 /** What a draft leaves for the user to fill in: words in square brackets, such as "[expected pay]". */
 export const blanksIn = (draft: string): string[] => draft.match(/\[[^\]\n]{2,60}\]/g) ?? []

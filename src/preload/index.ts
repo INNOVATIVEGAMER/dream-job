@@ -62,6 +62,7 @@ const api: JobAppApi = {
   replies: {
     get: call('replies:get'),
     save: call('replies:save'),
+    attach: call('replies:attach'),
     send: call('replies:send'),
     dismiss: call('replies:dismiss'),
     wait: call('replies:wait'),

@@ -9,7 +9,7 @@ import type { Channel, JobDetail, RunDetail } from '../shared/api'
 import { isDay } from '../shared/following'
 import { isEmail } from '../shared/funded'
 import { cleanLink } from '../shared/links'
-import { OUTREACH_STATES, SIGN_IN_SITES, SIGN_IN_URLS, STAGES, STATUSES, WORK_MODES } from '../shared/types'
+import { ATTACHABLE, OUTREACH_STATES, SIGN_IN_SITES, SIGN_IN_URLS, STAGES, STATUSES, WORK_MODES } from '../shared/types'
 import type { AppStatus, DataTopic, ResumeInfo } from '../shared/types'
 import type { ChromeController } from './browser/chrome'
 import { findChrome } from './browser/chrome'
@@ -62,6 +62,16 @@ const MESSAGE_CHARS = 4000
 /** Registers every request the screens can make. Inputs are checked here, since the screens are a separate world. */
 export function registerIpc(deps: IpcDeps): void {
   const { store } = deps
+  /** A PDF the user picks, or null when they pick none. */
+  const pickPdf = async (title: string, tooBig: string): Promise<string | null> => {
+    const win = deps.window()
+    const options = { title, filters: [{ name: 'PDF', extensions: ['pdf'] }], properties: ['openFile' as const] }
+    const picked = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
+    const source = picked.filePaths[0]
+    if (picked.canceled || !source) return null
+    if (statSync(source).size > 10 * 1024 * 1024) throw new Error(tooBig)
+    return source
+  }
   const handlers: Record<Channel, (...args: unknown[]) => unknown> = {
     status: () => deps.status(),
     checkClaude: () => deps.checkClaude(),
@@ -174,12 +184,20 @@ export function registerIpc(deps: IpcDeps): void {
       return reply && { reply, conversation: reply.conversationId ? store.conversations.get(reply.conversationId) : null }
     },
     'replies:save': (replyId, draft) => store.replies.edit(id.parse(replyId), short(MESSAGE_CHARS).parse(draft)),
+    'replies:attach': async (replyId, what) => {
+      const wanted = z.enum(ATTACHABLE).parse(what)
+      const source = wanted === 'file' ? await pickPdf('Choose a PDF to attach', 'That PDF is over 10 MB. Pick a smaller one.') : null
+      if (wanted === 'file' && !source) return
+      deps.replies.attach(id.parse(replyId), source ? { source } : wanted === 'resume' ? 'resume' : 'none')
+      deps.sendData(['jobs', 'routine'])
+    },
     'replies:send': async (replyId, text) => {
       await deps.replies.send(id.parse(replyId), short(MESSAGE_CHARS).parse(text))
       deps.sendData(['jobs', 'people', 'routine'])
     },
     'replies:dismiss': replyId => {
       store.dismissReply(id.parse(replyId))
+      deps.replies.dropFile(id.parse(replyId))
       deps.sendData(['jobs', 'routine'])
     },
     'replies:wait': replyId => {
@@ -348,12 +366,8 @@ export function registerIpc(deps: IpcDeps): void {
       return store.settings.sites()
     },
     'settings:chooseResume': async (): Promise<ResumeInfo | null> => {
-      const win = deps.window()
-      const options = { title: 'Choose your resume', filters: [{ name: 'PDF', extensions: ['pdf'] }], properties: ['openFile' as const] }
-      const picked = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
-      const source = picked.filePaths[0]
-      if (picked.canceled || !source) return null
-      if (statSync(source).size > 10 * 1024 * 1024) throw new Error('That PDF is over 10 MB. Most forms take 2 MB at most.')
+      const source = await pickPdf('Choose your resume', 'That PDF is over 10 MB. Most forms take 2 MB at most.')
+      if (!source) return null
       copyFileSync(source, deps.resumePath)
       const info: ResumeInfo = { fileName: basename(source), addedAt: now(), pages: pdfPages(deps.resumePath), bytes: statSync(deps.resumePath).size }
       store.settings.setResume(info)

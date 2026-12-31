@@ -608,6 +608,9 @@ const MIGRATIONS: Migration[] = [
       UPDATE activity SET from_state = 'helping' WHERE kind = 'outreach' AND from_state = 'will-refer';
     `)
   },
+
+  // A PDF the user picked to go with an answer, in place of the resume.
+  db => addColumns(db, 'replies', { file: 'TEXT' }),
 ]
 
 type StepRow = { id: number; at: string; kind: string; text: string }
