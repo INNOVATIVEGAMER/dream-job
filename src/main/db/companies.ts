@@ -11,7 +11,7 @@ const COMPANY = `id, name, stage, linkedin_url AS linkedinUrl, website, headcoun
   never_show AS neverShow, never_why AS neverWhy, never_since AS neverSince, added`
 
 /** Furthest along wins; a closed job counts only when every open one is gone, and discarded only when nothing else is left. */
-const ORDER: Status[] = ['found', 'applied', 'outreached', 'following', 'referred', 'interview', 'offer']
+const ORDER: Status[] = ['found', 'asking', 'applied', 'outreached', 'following', 'referred', 'interview', 'offer']
 
 export function furthest(statuses: Status[]): Status {
   const open = statuses.filter(status => ORDER.includes(status))
@@ -82,6 +82,11 @@ export class Companies {
   /** Notes that people were looked for there, and nobody was found to ask. */
   setLooked(id: number): void {
     this.db.prepare('UPDATE companies SET looked = ? WHERE id = ?').run(now(), id)
+  }
+
+  /** When that last came to nothing, if it ever did. */
+  lookedAt(id: number): string | null {
+    return (this.db.prepare('SELECT looked FROM companies WHERE id = ?').get(id) as { looked: string | null } | undefined)?.looked ?? null
   }
 
   /** One detail you set on the company's page; empty clears it. With its LinkedIn page given, people are looked for there again. */

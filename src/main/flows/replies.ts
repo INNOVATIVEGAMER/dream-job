@@ -209,7 +209,7 @@ async function whoIs(ctx: RunContext, opened: OpenedConversation, before: Conver
 
 /** What Claude is told of the job a conversation is about. */
 const jobLines = (job: Job, ask: Outreach | null): string[] => [
-  `About job ${job.id}: ${job.role} at ${job.company} (${STATUS_NAMES[job.status].toLowerCase()}${job.postingState === 'closed' ? ', its posting is closed' : ''})${ask ? `, asked on ${ask.sent.slice(0, 10)}` : ''}`,
+  `About job ${job.id}: ${job.role} at ${job.company} (${STATUS_NAMES[job.status].toLowerCase()}${job.applyOn ? ', not applied to yet so a referral can come first: never say they have applied' : ''}${job.postingState === 'closed' ? ', its posting is closed' : ''})${ask ? `, asked on ${ask.sent.slice(0, 10)}` : ''}`,
   `Job id for a referral: ${job.reqId ?? 'none on the posting'}. Job link: ${(job.link && !isPortalLink(job.link) ? job.link : job.portalLink) ?? 'none'}`,
 ]
 

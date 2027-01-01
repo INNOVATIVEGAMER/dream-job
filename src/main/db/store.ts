@@ -24,14 +24,17 @@ import type {
   JobRow,
   Meaning,
   NeedsYou,
+  NewJob,
   Outreach,
   OutreachState,
   PersonState,
   RunState,
+  Status,
   TrackerView,
 } from '../../shared/types'
 import { ActivityLog } from './activity'
 import { Applications, Logins } from './applications'
+import { Asking } from './asking'
 import { Chats } from './chats'
 import { Companies, furthest, NeverShow } from './companies'
 import { Conversations, Replies } from './conversations'
@@ -90,6 +93,7 @@ export class Store {
   readonly conversations: Conversations
   readonly replies: Replies
   readonly following: Following
+  readonly asking: Asking
   readonly funded: Funded
   readonly routine: RoutineStore
   readonly accounts: Accounts
@@ -111,6 +115,7 @@ export class Store {
     this.conversations = new Conversations(db)
     this.replies = new Replies(db)
     this.following = new Following(this)
+    this.asking = new Asking(db, this)
     this.funded = new Funded(db, this.companies, this.activity)
     this.routine = new RoutineStore(db)
     this.accounts = new Accounts(db)
@@ -155,19 +160,20 @@ export class Store {
     return this.jobs.forCompany(companyId).filter(row => !askBlock(row.minYears, months))
   }
 
-  /** The job a referral at this company points at: the newest one still in play after applying that the user may ask about. */
+  /** The job a referral at this company points at: one that waits for it, or the newest still in play after applying, of those the user may ask about. */
   appliedJob(companyId: number): JobRow | null {
-    return this.askableAt(companyId).find(row => ACTIVE_STATUSES.includes(row.status)) ?? null
+    const askable = this.askableAt(companyId)
+    return askable.find(row => row.applyOn !== null) ?? askable.find(row => ACTIVE_STATUSES.includes(row.status)) ?? null
   }
 
   /**
-   * The job connection requests at this company are for: the applied one, or
-   * else the newest found one, of those the user may ask about. With none,
+   * The job connection requests at this company are for: one that waits for a
+   * referral, the applied one, or else the newest found one, of those the user may ask about. With none,
    * no requests go there: nobody there would ever be asked.
    */
   connectJob(companyId: number): JobRow | null {
     const askable = this.askableAt(companyId)
-    return askable.find(row => ACTIVE_STATUSES.includes(row.status)) ?? askable.find(row => row.status === 'found') ?? null
+    return askable.find(row => row.applyOn !== null) ?? askable.find(row => ACTIVE_STATUSES.includes(row.status)) ?? askable.find(row => row.status === 'found') ?? null
   }
 
   /* ---------------------------------------------------------------- edits on a page */
@@ -342,7 +348,26 @@ export class Store {
       conversations: this.conversations.forJob(id),
       replies: this.replies.forJob(id),
       steps: this.following.steps(id),
+      wait: this.asking.wait(id),
     }
+  }
+
+  /** A job the user adds by hand, at the status they pick. */
+  addManual(input: NewJob): number {
+    return this.transaction(() => {
+      const isWaiting = input.status === 'asking'
+      const id = this.jobs.addManual(isWaiting ? { ...input, status: 'found' } : input)
+      if (isWaiting) this.asking.begin(id)
+      return id
+    })
+  }
+
+  /** A status the user sets by hand. Asking first gives the job its days to wait. */
+  setStatus(jobId: number, status: Status): void {
+    this.transaction(() => {
+      if (status === 'asking') this.asking.begin(jobId)
+      else this.jobs.setStatus(jobId, status)
+    })
   }
 
   /** A past run as its screen showed it, each session with the application form it sent. */
@@ -431,7 +456,8 @@ export class Store {
         this.routine.clearTry(job.id)
       }
       const isKept = job.status === 'found' || job.status === 'interview' || job.status === 'offer'
-      const to = job.status === 'discarded' ? 'found' : isKept ? job.status : this.referrals.get(job.id)?.state === 'new' ? 'following' : 'referred'
+      const isWaiting = job.applyOn !== null || this.referrals.get(job.id)?.state === 'new'
+      const to = job.status === 'discarded' ? 'found' : isKept ? job.status : isWaiting ? 'following' : 'referred'
       if (to !== job.status) this.jobs.setStatus(job.id, to, { ...cause, text: entry.text })
       else if (entry.text) this.activity.add({ kind: 'referral', jobId: job.id, personId: person?.id ?? null, toState: 'new', text: entry.text, ...cause })
       return { name, isOpen: !!entry.link && this.referrals.open(job.id)?.link === entry.link }
@@ -450,6 +476,8 @@ export class Store {
       closed: `${referral.name ? `${referral.name}'s` : 'The'} referral link says the job is closed`,
     }
     this.referrals.settle(jobId, state, note)
+    // The company has an application now.
+    if (state !== 'closed') this.jobs.endWait(jobId)
     this.activity.add({ kind: 'referral', jobId, personId: referral.personId, toState: state, text: said[state], runId })
     // The site has an application without the referral: the person who gave it can still have it added.
     if (state === 'refused' && referral.personId) {
@@ -468,6 +496,17 @@ export class Store {
       })
       this.replies.add({ kind: 'referral', personId: referral.personId, jobId, conversationId: this.conversations.withPerson(referral.personId)?.id ?? null, draft, resume: false }, runId)
     }
+    // Closed before it was applied to: there is nothing to go on with.
+    if (state !== 'closed' || job.applyOn === null) this.following.settle(jobId, { runId })
+  }
+
+  /**
+   * A job was just applied to on its own, after people there were asked: it
+   * goes on from where they are, as if it had been applied to first.
+   */
+  afterApplied(jobId: number, runId: number | null): void {
+    if (this.jobs.row(jobId)?.status !== 'applied' || !this.outreach.forJob(jobId).length) return
+    this.jobs.setStatus(jobId, 'outreached', { runId, text: 'Outreached: people there were asked before it was applied to' })
     this.following.settle(jobId, { runId })
   }
 
@@ -617,7 +656,10 @@ export class Store {
   /** You finished an application left for you: the job is applied, or referred when it was for a referral. */
   appliedByHand(jobId: number): void {
     this.transaction(() => {
-      if (this.jobs.row(jobId)?.status === 'found') this.jobs.setStatus(jobId, 'applied', { text: 'You finished the application left for you' })
+      if (this.jobs.row(jobId)?.status === 'found') {
+        this.jobs.setStatus(jobId, 'applied', { text: 'You finished the application left for you' })
+        this.afterApplied(jobId, null)
+      }
       if (this.referrals.open(jobId)) this.settleReferral(jobId, 'applied', 'You finished it yourself', null)
       this.routine.clear(jobId)
     })

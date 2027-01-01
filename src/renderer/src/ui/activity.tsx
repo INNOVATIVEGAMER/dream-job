@@ -4,6 +4,7 @@ import {
   ArchiveIcon,
   ChatTextIcon,
   CheckCircleIcon,
+  ClockIcon,
   EnvelopeIcon,
   HandshakeIcon,
   KeyIcon,
@@ -26,6 +27,7 @@ import { when } from '../lib/format'
 /** A status change's mark, by where the job went. */
 function statusIcon(to: string | null): JSX.Element {
   if (to === 'found') return <MagnifyingGlassIcon size={14} />
+  if (to === 'asking') return <ClockIcon size={14} />
   if (to === 'applied') return <PaperPlaneTiltIcon size={14} />
   if (to === 'outreached') return <ChatTextIcon size={14} />
   if (to === 'following') return <HandshakeIcon size={14} />

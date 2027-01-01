@@ -70,17 +70,19 @@ export type ClaudeStatus = {
 
 /**
  * A job's life: found by a hunt or by you, or discarded when a hunt rules it
- * out; then applied, outreached once its first referral message goes,
- * following up while someone there is helping and a step is still open,
- * referred when nothing is left to do for it, interview, and an end. Steps can be
+ * out; asking first while a referral may still come before it is applied to;
+ * then applied, outreached once its first referral message goes,
+ * following up while someone there is helping and a step is still open
+ * (applied to already or not), referred when nothing is left to do for it, interview, and an end. Steps can be
  * skipped, and rejected or dead can end a job at any stage.
  */
-export const STATUSES = ['found', 'discarded', 'applied', 'outreached', 'following', 'referred', 'interview', 'offer', 'rejected', 'dead'] as const
+export const STATUSES = ['found', 'discarded', 'asking', 'applied', 'outreached', 'following', 'referred', 'interview', 'offer', 'rejected', 'dead'] as const
 export type Status = (typeof STATUSES)[number]
 
 export const STATUS_NAMES: Record<Status, string> = {
   found: 'Found',
   discarded: 'Discarded',
+  asking: 'Asking first',
   applied: 'Applied',
   outreached: 'Outreached',
   following: 'Following up',
@@ -93,11 +95,11 @@ export const STATUS_NAMES: Record<Status, string> = {
 
 export const isStatus = (value: string): value is Status => (STATUSES as readonly string[]).includes(value)
 
-/** Past applying and still in play: referral asks and connection requests point at these. */
-export const ACTIVE_STATUSES: readonly Status[] = ['applied', 'outreached', 'following', 'referred', 'interview', 'offer']
+/** Where referral asks and connection requests point: waiting for a referral, or applied to and still in play. */
+export const ACTIVE_STATUSES: readonly Status[] = ['asking', 'applied', 'outreached', 'following', 'referred', 'interview', 'offer']
 
 /** Where a referral still helps: before an interview, applied to or not. */
-export const REFERRAL_STATUSES: readonly Status[] = ['found', 'applied', 'outreached', 'following', 'referred']
+export const REFERRAL_STATUSES: readonly Status[] = ['found', 'asking', 'applied', 'outreached', 'following', 'referred']
 
 export const STAGES = ['startup', 'scaleup', 'large'] as const
 export type Stage = (typeof STAGES)[number]
@@ -213,6 +215,8 @@ export type JobRow = {
   company: string
   role: string
   status: Status
+  /** Set while it waits for a referral and is not applied to yet: the day the wait was given, YYYY-MM-DD. */
+  applyOn: string | null
   portal: Source
   /** Where the application goes. */
   link: string | null
@@ -267,11 +271,12 @@ export type NewJob = {
 /* ------------------------------------------------------------------ */
 
 /** The tracker's views, each a set of job statuses. All leaves out Discarded. */
-export const TRACKER_VIEWS = ['found', 'applied', 'outreached', 'following', 'referred', 'interview', 'offer', 'closed', 'discarded', 'all'] as const
+export const TRACKER_VIEWS = ['found', 'asking', 'applied', 'outreached', 'following', 'referred', 'interview', 'offer', 'closed', 'discarded', 'all'] as const
 export type TrackerView = (typeof TRACKER_VIEWS)[number]
 
 export const VIEW_STATUSES: Record<TrackerView, readonly Status[]> = {
   found: ['found'],
+  asking: ['asking'],
   applied: ['applied'],
   outreached: ['outreached'],
   following: ['following'],
@@ -290,6 +295,7 @@ export const isTrackerTab = (value: string | undefined): value is TrackerTab => 
 
 export const TRACKER_VIEW_NAMES: Record<TrackerView, string> = {
   found: 'Found',
+  asking: 'Asking first',
   applied: 'Applied',
   outreached: 'Outreached',
   following: 'Following up',
@@ -306,7 +312,7 @@ export const TRACKER_VIEW_NAMES: Record<TrackerView, string> = {
  * applied to that haven't reached an interview. A closed posting kills a
  * found job, but only gets a note on one already applied to.
  */
-export const CHECK_STATUSES: readonly Status[] = ['found', 'applied', 'outreached', 'following', 'referred']
+export const CHECK_STATUSES: readonly Status[] = ['found', 'asking', 'applied', 'outreached', 'following', 'referred']
 
 export type Company = {
   id: number

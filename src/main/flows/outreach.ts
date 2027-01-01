@@ -97,7 +97,7 @@ function startLinks(pages: WebPages, company: Company, funded: FundedDetail): st
 function peopleSystem(store: Store, company: Company, funded: FundedDetail, profile: Profile, starts: string[]): string {
   const settings = store.settings.funded()
   const roles = store.settings.preferences().targetRoles
-  const openRoles = store.jobs.forCompany(company.id).filter(job => job.status === 'found' || job.status === 'applied')
+  const openRoles = store.jobs.forCompany(company.id).filter(job => job.status === 'found' || job.status === 'asking' || job.status === 'applied')
   const hasLinkedIn = store.settings.portals().linkedin.enabled
   return [
     `This session prepares the user's first message to the people who run ${company.name}, a startup that just raised money. It finds who they are and how to reach them, then writes each a short message for the user to review.`,

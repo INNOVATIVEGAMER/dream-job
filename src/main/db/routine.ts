@@ -111,15 +111,15 @@ export class RoutineStore {
   /**
    * Who could still be asked for a referral, by company: connections who work
    * there now, were never asked about anything and don't wait for an answer of
-   * the user's, and its applications still waiting for word whose posting isn't
-   * closed. `canAsk` holds each job to the user's own rules, such as the years
+   * the user's, and its jobs that wait for a referral, or for word on an
+   * application, whose posting isn't closed. `canAsk` holds each job to the user's own rules, such as the years
    * it asks.
    */
   askPool(canAsk: (job: JobRow) => boolean): AskCompany[] {
     const jobs = this.db
       .prepare(
         `SELECT ${JOB_ROW}, (SELECT COUNT(*) FROM outreach o WHERE o.job_id = j.id) AS asked FROM ${JOB_FROM}
-         WHERE j.status IN ('applied', 'outreached') AND COALESCE(j.posting_state, '') <> 'closed' AND c.never_show = 0 ORDER BY j.id`,
+         WHERE j.status IN ('asking', 'applied', 'outreached') AND COALESCE(j.posting_state, '') <> 'closed' AND c.never_show = 0 ORDER BY j.id`,
       )
       .all()
     const companies = new Map<number, AskCompany>()
@@ -128,7 +128,7 @@ export class RoutineStore {
       const job = toRow(rest)
       if (!canAsk(job)) continue
       const company = companies.get(job.companyId) ?? { companyId: job.companyId, jobs: [], people: [] }
-      company.jobs.push({ id: job.id, sent: Number(asked), score: job.score ?? 0 })
+      company.jobs.push({ id: job.id, sent: Number(asked), score: job.score ?? 0, isWaiting: job.applyOn !== null })
       companies.set(job.companyId, company)
     }
     const taken = new Set<number>()

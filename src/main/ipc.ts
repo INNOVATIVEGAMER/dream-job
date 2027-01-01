@@ -102,12 +102,17 @@ export function registerIpc(deps: IpcDeps): void {
     'tracker:companies': query => store.trackerList(CompanyQuery.parse(query)),
     'tracker:get': (jobId): JobDetail | null => store.jobDetail(id.parse(jobId)),
     'tracker:following': () => store.following.list(),
+    'tracker:asking': () => store.asking.list(),
+    'tracker:setApplyOn': (jobId, on) => {
+      store.asking.setDate(id.parse(jobId), z.string().refine(isDay, 'Pick a date.').parse(on))
+      deps.sendData(['jobs'])
+    },
     'tracker:appliedBefore': jobId => {
       store.appliedBefore(id.parse(jobId))
       deps.sendData(['jobs', 'people', 'routine'])
     },
     'tracker:setStatus': (jobId, status) => {
-      store.jobs.setStatus(id.parse(jobId), z.enum(STATUSES).parse(status))
+      store.setStatus(id.parse(jobId), z.enum(STATUSES).parse(status))
       deps.sendData(['jobs'])
     },
     'tracker:setNotes': (jobId, notes) => {
@@ -124,7 +129,7 @@ export function registerIpc(deps: IpcDeps): void {
     },
     'tracker:add': input => {
       const job = NewJob.parse(input)
-      const jobId = store.transaction(() => store.jobs.addManual({ ...job, link: cleanLink(job.link) }))
+      const jobId = store.addManual({ ...job, link: cleanLink(job.link) })
       deps.sendData(['jobs'])
       return jobId
     },

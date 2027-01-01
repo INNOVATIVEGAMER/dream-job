@@ -627,6 +627,9 @@ const MIGRATIONS: Migration[] = [
         SELECT 1 FROM job_logins g JOIN accounts a ON a.host = g.host AND a.state = 'refused' WHERE g.job_id = left_jobs.job_id AND g.run_id = left_jobs.run_id);
     `)
   },
+
+  // A job that waits for a referral before it is applied to: until when, whether the user picked that day, and the posting's own last day.
+  db => addColumns(db, 'jobs', { apply_on: 'TEXT', apply_from: 'TEXT', closes_on: 'TEXT' }),
 ]
 
 type StepRow = { id: number; at: string; kind: string; text: string }

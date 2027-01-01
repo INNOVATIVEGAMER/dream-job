@@ -44,7 +44,8 @@ export class Flows {
 
   /**
    * Applies to found jobs, and to any with a referral to apply through: one
-   * session per job, 5 at a time. Jobs that can't be applied to are left out;
+   * session per job, 5 at a time. A job still waiting for a referral waits no
+   * longer. Jobs that can't be applied to are left out;
    * with none left, it says why. It never stops for the user, unless `how`
    * says they are there for it.
    */
@@ -58,7 +59,7 @@ export class Flows {
         ? 'That job is no longer in the tracker.'
         : this.store.referrals.open(id)
           ? null
-          : row.status !== 'found'
+          : row.status !== 'found' && !row.applyOn
             ? `${row.company} is at ${row.status}, not found: apply works on found jobs.`
             : !row.link && !row.portalLink
               ? `${row.company} has no link to the posting. Add one on the job, then apply.`
@@ -75,7 +76,10 @@ export class Flows {
       rows = sure
     }
     // Read once for the run: every session gets the resume's text with the profile, so facts it states are never asked.
-    return this.engine.start(applyPlan(this.store, rows, await resumeText(this.resumePath), !!how.isAlone), how)
+    const resume = await resumeText(this.resumePath)
+    // With another run going this one does not start, and nothing may change.
+    if (!this.engine.isBusy()) for (const row of rows) if (row.applyOn && !this.store.referrals.open(row.id)) this.store.asking.end(row.id)
+    return this.engine.start(applyPlan(this.store, rows, resume, !!how.isAlone), how)
   }
 
   /**

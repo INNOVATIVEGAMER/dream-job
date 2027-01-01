@@ -49,7 +49,7 @@ const DECLINED = 'The user said no on the confirmation card. Nothing was changed
 
 /** The screens the app has, as paths `open_screen` accepts. */
 const SCREEN =
-  /^\/(|tracker(\/(new|found|applied|outreached|following|referred|interview|offer|closed|discarded))?|job\/\d+|company\/\d+(\/ask)?|hunt|run|runs(\/\d+)?|never-show|email(\/\d+)?|settings(\/(preferences|profile|resume|message|answers|portals(\/[a-z]+)?|accounts|gmail))?)$/
+  /^\/(|tracker(\/(new|found|asking|applied|outreached|following|referred|interview|offer|closed|discarded))?|job\/\d+|company\/\d+(\/ask)?|hunt|run|runs(\/\d+)?|never-show|email(\/\d+)?|settings(\/(preferences|profile|resume|message|answers|portals(\/[a-z]+)?|accounts|gmail))?)$/
 
 /** A run in a few lines: where it stands and its newest steps. */
 function runBrief(run: RunState | null): unknown {
@@ -209,14 +209,14 @@ function editTools(deps: ChatToolDeps): AnyTool[] {
   return [
     defineTool(
       'set_job_status',
-      'Move one or more jobs to a status. Discarding hides a job from the tracker; restore_job brings it back.',
+      'Move one or more jobs to a status. asking: wait some days for a referral before applying; found again ends the wait. Discarding hides a job from the tracker; restore_job brings it back.',
       { job_ids: z.array(id).min(1).max(100), status: z.enum(STATUSES) },
       ({ job_ids, status }) =>
         guarded(async () => {
           const lines: string[] = []
           for (const jobId of new Set(job_ids)) {
             try {
-              store.jobs.setStatus(jobId, status)
+              store.setStatus(jobId, status)
               lines.push(`${jobName(jobId)}: now ${status}`)
             } catch (error) {
               lines.push(`job ${jobId}: not changed, ${error instanceof Error ? error.message : String(error)}`)
@@ -281,7 +281,7 @@ function editTools(deps: ChatToolDeps): AnyTool[] {
       input =>
         guarded(async () => {
           const job = NewJob.parse(input)
-          const jobId = store.transaction(() => store.jobs.addManual({ ...job, link: cleanLink(job.link) }))
+          const jobId = store.transaction(() => store.addManual({ ...job, link: cleanLink(job.link) }))
           changed('jobs')
           return say(`Added job ${jobId}: ${job.role} at ${job.company}.`)
         }),

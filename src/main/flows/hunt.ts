@@ -11,7 +11,7 @@ import { huntTools, postingLink } from '../portals'
 import { defineTool, onePlan } from '../runs/engine'
 import type { AnyTool, FlowSpec, RunContext, RunPlan } from '../runs/engine'
 import { applyPageTool } from './apply-page'
-import { applyOutcome, checkReqId, jobYears, MIN_YEARS, newEvidence, noteReads, postingFor, REQ_ID, textsFor, YEARS_QUOTE } from './evidence'
+import { applyOutcome, checkReqId, ClosesSchema, closingDay, jobYears, MIN_YEARS, newEvidence, noteReads, postingFor, REQ_ID, textsFor, YEARS_QUOTE } from './evidence'
 import type { Evidence } from './evidence'
 import { fitText, preferencesText } from './context'
 
@@ -151,6 +151,7 @@ function recordTools(ctx: RunContext, portal: Portal, tallies: Tally[], onDecide
         years_quote: z.string().max(300).describe(YEARS_QUOTE),
         score: z.number().int().min(1).max(10).describe(`Fit on the scale above; ${ADD_BAR} or more to add`),
         reasons: z.array(z.string().max(200)).min(1).max(4).describe('Short lines: what matched or fell short'),
+        closes: ClosesSchema,
         notes: z.string().max(2000).describe('Anything worth knowing before applying, or ""'),
       },
       input =>
@@ -166,6 +167,8 @@ function recordTools(ctx: RunContext, portal: Portal, tallies: Tally[], onDecide
           if (typeof years === 'string') return refuse(years)
           const reqId = checkReqId(input.req_id, texts)
           if (reqId && typeof reqId === 'object') return refuse(reqId.error)
+          const closesOn = closingDay(input.closes, texts)
+          if (closesOn && typeof closesOn === 'object') return refuse(closesOn.error)
           onDecided(`${input.portal}:${input.job_id}`)
           const applyLink = apply.link && !isPortalLink(apply.link) ? apply.link : null
           if (store.jobs.findExisting({ portalLink: read.postingLink, link: applyLink, company: input.company, role: input.role })) return say('Already in the tracker: left as it is.')
@@ -183,7 +186,7 @@ function recordTools(ctx: RunContext, portal: Portal, tallies: Tally[], onDecide
           const { ceilingYears } = store.settings.preferences()
           if (overCeiling(years.value, ceilingYears) && years.quote) return discard('over-ceiling', years.quote, `it asks ${years.value}+ years, over the user's ceiling of ${ceilingYears}`)
           if (isTooJunior(input.role, experienceMonths(store.settings.profile()))) return discard('too-junior', input.role, 'an internship or a traineeship, which the user is well past')
-          store.jobs.addFound(
+          const jobId = store.jobs.addFound(
             {
               company: input.company,
               role: input.role,
@@ -206,10 +209,12 @@ function recordTools(ctx: RunContext, portal: Portal, tallies: Tally[], onDecide
             },
             ctx.runId,
           )
+          if (closesOn) store.asking.setCloses(jobId, closesOn)
+          const isWaiting = store.asking.found(jobId, ctx.runId)
           for (const tally of tallies) tally.added++
           ctx.count('added')
           ctx.changed('jobs')
-          ctx.log('good', `Added ${input.company}, ${input.role} (score ${input.score})`)
+          ctx.log('good', `Added ${input.company}, ${input.role} (score ${input.score})${isWaiting ? ': a referral is asked for first' : ''}`)
           return say('Added.')
         }),
     ),

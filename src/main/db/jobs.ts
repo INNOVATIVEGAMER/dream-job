@@ -9,7 +9,7 @@ import type { Companies } from './companies'
 import { companyKey, now, today } from './database'
 
 /** A job as the tracker's rows show it, its company's name joined in and its newest activity as `updated`. */
-export const JOB_ROW = `j.id, j.company_id AS companyId, c.name AS company, j.role, j.status, j.portal, j.link, j.portal_link AS portalLink,
+export const JOB_ROW = `j.id, j.company_id AS companyId, c.name AS company, j.role, j.status, j.apply_on AS applyOn, j.portal, j.link, j.portal_link AS portalLink,
   j.posting_state AS postingState, j.work_mode AS workMode, j.min_years AS minYears, j.score,
   j.discard_reason AS discardReason, j.discard_line AS discardLine, j.starred,
   COALESCE((SELECT MAX(a.at) FROM activity a WHERE a.job_id = j.id), j.updated_at, j.found) AS updated`
@@ -293,6 +293,8 @@ export class Jobs {
     const job = this.row(id)
     if (!job) throw new Error(`no job with id ${id}`)
     this.db.prepare('UPDATE jobs SET status = ?, updated_at = ? WHERE id = ?').run(status, now(), id)
+    // Only these two may still wait for a referral: anywhere else it is applied to, over, or about to be.
+    if (status !== 'asking' && status !== 'following') this.endWait(id)
     return this.activity.add({
       kind: 'status',
       jobId: id,
@@ -302,6 +304,11 @@ export class Jobs {
       runId: cause.runId ?? null,
       emailId: cause.emailId ?? null,
     })
+  }
+
+  /** It waits for no referral any more: it was applied to, or it will be now. */
+  endWait(id: number): void {
+    this.db.prepare('UPDATE jobs SET apply_on = NULL, apply_from = NULL WHERE id = ?').run(id)
   }
 
   /** Rules a job out after all, with the posting's words that ruled it out. */

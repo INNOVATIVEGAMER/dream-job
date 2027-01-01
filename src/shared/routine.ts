@@ -1,5 +1,6 @@
 /** The daily routine: its settings, its steps, and what it leaves for the user. */
 
+import { ASK_DAYS } from './asking'
 import type { Conversation, JobRow, LaneStatus, Reply, RunStatus } from './types'
 
 /** The steps, in the order they run. */
@@ -22,9 +23,13 @@ export type RoutineSettings = {
   time: string
   /** Connection requests a day at most, those sent by hand included. */
   requestsPerDay: number
+  /** New jobs at bigger companies wait for a referral before they are applied to. */
+  askFirst: boolean
+  /** How many days they wait with nobody helping. */
+  askDays: number
 }
 
-export const DEFAULT_ROUTINE: RoutineSettings = { enabled: false, time: '09:00', requestsPerDay: 100 }
+export const DEFAULT_ROUTINE: RoutineSettings = { enabled: false, time: '09:00', requestsPerDay: 100, askFirst: true, askDays: ASK_DAYS }
 
 /** Referral messages a routine sends beyond one for each person who accepted since the last. */
 export const MESSAGES_FROM_BEFORE = 10
@@ -160,16 +165,17 @@ export function nextRoutine(settings: RoutineSettings, clock: RoutineClock, now:
 /* Who gets a referral message                                         */
 /* ------------------------------------------------------------------ */
 
-/** A company with people to ask: its live applications, with the messages each has had, and who is still to ask. */
-export type AskCompany = { companyId: number; jobs: { id: number; sent: number; score: number }[]; people: number[] }
+/** A company with people to ask: its jobs, with the messages each has had and whether it waits for a referral, and who is still to ask. */
+export type AskCompany = { companyId: number; jobs: { id: number; sent: number; score: number; isWaiting: boolean }[]; people: number[] }
 
 export type Ask = { jobId: number; personId: number }
 
 /**
- * Who to message today, spread out: companies take turns, the one with the
- * fewest messages so far first, at most `perCompany` each. At a company with
- * several applications each message is about the one with the fewest so far.
- * Who accepted last plays no part.
+ * Who to message today, spread out: companies take turns, those with a job
+ * that waits for a referral first, then the one with the fewest messages so
+ * far, at most `perCompany` each. At a company with several jobs each message
+ * is about one that waits, or the one with the fewest so far. Who accepted
+ * last plays no part.
  */
 export function spreadAsks(companies: readonly AskCompany[], count: number, perCompany = MESSAGES_PER_COMPANY): Ask[] {
   const pool = companies
@@ -180,15 +186,16 @@ export function spreadAsks(companies: readonly AskCompany[], count: number, perC
       today: 0,
       sent: company.jobs.reduce((sum, job) => sum + job.sent, 0),
       best: Math.max(...company.jobs.map(job => job.score)),
+      isWaiting: company.jobs.some(job => job.isWaiting),
       id: company.companyId,
     }))
   const asks: Ask[] = []
   while (asks.length < count) {
     const next = pool
       .filter(company => company.people.length && company.today < perCompany)
-      .sort((a, b) => a.today - b.today || a.sent - b.sent || b.best - a.best || a.id - b.id)[0]
+      .sort((a, b) => Number(b.isWaiting) - Number(a.isWaiting) || a.today - b.today || a.sent - b.sent || b.best - a.best || a.id - b.id)[0]
     if (!next) break
-    const job = [...next.jobs].sort((a, b) => a.sent - b.sent || b.score - a.score || a.id - b.id)[0]!
+    const job = [...next.jobs].sort((a, b) => Number(b.isWaiting) - Number(a.isWaiting) || a.sent - b.sent || b.score - a.score || a.id - b.id)[0]!
     asks.push({ jobId: job.id, personId: next.people.shift()! })
     job.sent++
     next.sent++

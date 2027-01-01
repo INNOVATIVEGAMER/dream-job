@@ -8,7 +8,11 @@
  * session read. A fact without proof is saved as not stated, never guessed.
  */
 
+import { z } from 'zod'
+
+import { addDays, isDay } from '../../shared/following'
 import { cleanLink, isPortalLink, linkKey } from '../../shared/links'
+import { localDay } from '../../shared/routine'
 import { FRESHER, yearsStated } from '../../shared/years'
 import type { Portal } from '../../shared/types'
 import type { OnRead, PostingRead } from '../portals/common'
@@ -176,4 +180,20 @@ export function applyOutcome(evidence: Evidence, read: PostingRead | null, saved
     state: opened && showsJob ? 'open' : 'unreadable',
     note: opened && showsJob ? null : 'Apply page not readable',
   }
+}
+
+/** The furthest off a posting's last day may be, in days: past that it was misread. */
+const CLOSES_WITHIN = 365
+
+export const ClosesSchema = z
+  .object({ day: z.string().describe('YYYY-MM-DD'), quote: z.string().min(4).max(200).describe('The exact words that give it') })
+  .optional()
+  .describe('The last day to apply, only when a page states one, such as "Apply by 5 January". Never the day it was posted, and never a guess. Leave out otherwise')
+
+/** A posting's last day to apply, held to the page's own words. Null when it gives none, or that day is gone by though the posting is open. */
+export function closingDay(closes: z.infer<typeof ClosesSchema>, texts: readonly string[], today = localDay(new Date())): string | null | { error: string } {
+  if (!closes) return null
+  if (!isDay(closes.day)) return { error: `${closes.day} is not a date. Give closes as YYYY-MM-DD, or leave it out.` }
+  if (!isQuoted(closes.quote, [...texts])) return { error: 'The words in closes are not on a page read for this job. Copy them exactly, or leave closes out.' }
+  return closes.day < today || closes.day > addDays(today, CLOSES_WITHIN) ? null : closes.day
 }

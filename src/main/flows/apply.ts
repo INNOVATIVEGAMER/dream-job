@@ -38,8 +38,8 @@ function portalOf(row: Job): Portal | null {
   return (PORTALS as readonly string[]).includes(key) ? (key as Portal) : null
 }
 
-/** Not applied to yet. */
-const isNew = (row: Pick<Job, 'status'>): boolean => row.status === 'found'
+/** Not applied to yet: found, or waiting for a referral. */
+const isNew = (row: Pick<Job, 'status' | 'applyOn'>): boolean => row.status === 'found' || row.applyOn !== null
 
 /** The day a referral came: the company's email about it, or when the app learned of it. */
 function dayOf(referral: Referral): string {
@@ -146,6 +146,7 @@ function system(store: Store, row: Job, referral: Referral | null, resumeText: s
   const skillYears = months === null ? null : Math.ceil(months / 12)
   const resume = store.settings.resume()
   const portal = referral ? null : portalOf(row)
+  const referrer = referral ? null : store.asking.referrer(row.id)
   const jobId = portal ? portalIdOf(portal, row.portalLink) : null
   return [
     'This run applies to one posting for the user, who leaves it to you. You fill the application and send it. Check every answer against what is given below before you send: nobody reads it after you.',
@@ -163,6 +164,8 @@ function system(store: Store, row: Job, referral: Referral | null, resumeText: s
     '',
     'How:',
     ...(referral ? howToUseReferral(referral, row) : howToApply(portal, row)),
+    referrer ? `- ${referrer.name} works there and referred the user for this job, with no link of its own.` : '',
+    referrer ? whoReferred(referrer.name) : '',
     '- On a company\'s own site: fill the form with type_text, choose_option, click and upload_resume, and send it with submit_form.',
     '- Closed, or no longer taking applications: finish with outcome "closed". Already applied: finish with "already-applied".',
     '- Facts come from the saved answers, the profile and the resume below. Answer from what they say or plainly follow from, without asking:',
@@ -295,13 +298,14 @@ function keepLogin(ctx: RunContext, row: Job, login: LoginSeen & { hasFailed?: b
 function keep(store: Store, row: Job, referral: Referral | null, record: ApplyRecord, summary: string, runId: number, lane: string): void {
   const sent = record.sent!
   store.transaction(() => {
+    const referrer = referral ? null : store.asking.referrer(row.id)
     if (isNew(row)) store.jobs.markApplied(row.id, noteOf(record, referral, summary), runId)
     else store.jobs.appendNote(row.id, noteOf(record, referral, summary))
     if (referral) {
       store.settleReferral(row.id, 'applied', summary, runId)
-    }
+    } else store.afterApplied(row.id, runId)
     store.routine.clear(row.id)
-    store.applications.add({ jobId: row.id, runId, lane, route: sent.route, byUser: sent.byUser, referredBy: referral?.name ?? null, form: sent.form })
+    store.applications.add({ jobId: row.id, runId, lane, route: sent.route, byUser: sent.byUser, referredBy: referral?.name ?? referrer?.name ?? null, form: sent.form })
     const host = sent.route === 'company-site' ? hostOf(sent.form?.url ?? '') : null
     if (host) store.logins.sent(row.id, runId, host)
   })
@@ -380,6 +384,7 @@ function finish(store: Store, row: Job, referral: Referral | null, record: Apply
       return leaveIt(store, row, ctx, { reason: 'unconfirmed', need: `Check whether it went: ${answer.summary}` })
     case 'already-applied':
       rows.setStatus(row.id, 'applied', { runId: ctx.runId })
+      store.afterApplied(row.id, ctx.runId)
       rows.appendNote(row.id, `Already applied before this run. ${answer.summary}`)
       return `Already applied to ${row.company}: the job is now applied.`
     case 'closed':

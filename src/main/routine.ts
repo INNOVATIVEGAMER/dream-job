@@ -279,6 +279,9 @@ export class Routine {
 
     referral: async how => {
       const { store, flows } = this.deps
+      // One that closes while it waits is known the same day, and nobody is asked about it.
+      const unread = store.asking.toRead().filter(jobId => isCheckable(store.jobs.get(jobId)!))
+      if (unread.length) await this.run('referral', () => flows.checkPostings(unread, how))
       if (!store.settings.portals().linkedin.enabled) return { result: 'LinkedIn is turned off in Settings', run: null }
       if (!store.settings.referral().template.trim()) return { result: 'No referral message is saved in Settings', run: null }
       // One for each person who accepted since the last routine, and a few more; what already went today counts.
@@ -318,6 +321,7 @@ export class Routine {
 
     apply: async how => {
       const { store, flows } = this.deps
+      store.transaction(() => store.asking.endDue({ runId: how.routineId ?? null }))
       const left = new Map(store.routine.left().map(one => [one.job.id, one]))
       // Referrals first: their links may expire, and they count for more.
       const referred = store.referrals.openJobs().map(jobId => store.jobs.row(jobId)!)
@@ -328,7 +332,9 @@ export class Routine {
           const note = left.get(job.id)
           return !note || canRetry(note) || (note.reason === 'unfinished' && ids.has(job.id))
         })
-      if (!jobs.length) return { result: 'No found job to apply to', run: null }
+      const waiting = store.asking.list().length
+      const rest = waiting ? `${plural(waiting, 'job')} ${waiting === 1 ? 'waits' : 'wait'} for a referral` : ''
+      if (!jobs.length) return { result: rest || 'No found job to apply to', run: null }
       const run = await this.run('apply', () => flows.apply(jobs.map(job => job.id), how))
       // A session that broke off left no note of its own: the job is listed for the user, and tried once more.
       const noted = new Set(store.routine.left().filter(one => one.runId === run.id).map(one => one.job.id))
@@ -338,7 +344,7 @@ export class Routine {
         store.routine.leave(lane.jobId, { reason: 'failed', need: lane.result ?? 'The session did not finish' }, run.id)
       }
       this.deps.onData(['jobs', 'routine'])
-      return { result: `${store.jobs.appliedByRun(run.id).length} of ${jobs.length} applied`, run }
+      return { result: [`${store.jobs.appliedByRun(run.id).length} of ${jobs.length} applied`, rest].filter(Boolean).join('. '), run }
     },
 
     connect: async how => {
@@ -348,9 +354,11 @@ export class Routine {
       if (requests <= 0) return { result: "Today's requests have gone", run: null }
       const applyRun = this.state?.steps.find(step => step.key === 'apply')?.runId
       const today = applyRun ? store.jobs.appliedByRun(applyRun).map(job => job.companyId) : []
+      // Where a job waits for a referral, the sooner someone accepts the better.
+      const first = store.asking.toReach()
       // Not every company has ten people to reach, so more are lined up than ten each would need.
       const looked = store.routine.lookedSince(new Date(this.now().getTime() - LOOKED_DAYS * 24 * HOUR).toISOString())
-      const companies = [...new Set([...today, ...store.routine.unreached()])].filter(companyId => !looked.has(companyId) && store.connectJob(companyId)).slice(0, Math.max(5, Math.ceil(requests / 2)))
+      const companies = [...new Set([...first, ...today, ...store.routine.unreached()])].filter(companyId => !looked.has(companyId) && store.connectJob(companyId)).slice(0, Math.max(5, Math.ceil(requests / 2)))
       if (!companies.length) return { result: 'No company left to send requests at', run: null }
       const run = await this.run('connect', () => flows.connectUpTo(companies, requests, how))
       const count = store.routine.count(run.id)

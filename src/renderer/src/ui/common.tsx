@@ -198,6 +198,7 @@ type Variant = 'information' | 'default' | 'success' | 'error' | 'secondary' | '
 const JOB_VARIANT: Record<Status, Variant> = {
   found: 'information',
   discarded: 'secondary',
+  asking: 'information',
   applied: 'default',
   outreached: 'default',
   following: 'information',

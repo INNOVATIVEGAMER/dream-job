@@ -19,7 +19,7 @@ const Output = z.object({ summary: z.string().describe('One line on what this ch
 const MOVES = ['applied', 'interview', 'offer', 'rejected'] as const
 
 /** A job's open stages in order: an email moves a job forward only, except a rejection. */
-const ORDER: Status[] = ['found', 'applied', 'outreached', 'following', 'referred', 'interview', 'offer']
+const ORDER: Status[] = ['found', 'asking', 'applied', 'outreached', 'following', 'referred', 'interview', 'offer']
 
 function canMove(from: Status, to: Status): boolean {
   if (from === to || from === 'dead' || from === 'discarded' || from === 'rejected') return false
@@ -87,7 +87,7 @@ function system(store: Store, count: number): string {
     '- Anyone at the company wants to talk: a recruiter asking for times, a call, a screen, an assessment or take-home, or any later round: interview. An offer: offer.',
     "- The company, its hiring site or the recruiter says an application is not complete until the user does one more thing there, such as finishing it on another site, filling in a profile or confirming an address: unfinished_application, for each job it is about. An assessment or a call they invite the user to is not this: that is interview.",
     "- Someone referred the user: an email from the company or its hiring system that says a person there referred or recommended them, or that invites them to apply to one job through a link of its own (such as \"You have been invited to apply to a job at ...\"): referral_email, with the number of the link that opens the application, who referred them if it says, and the date to apply by if it gives one. The app applies through that link later: never open it. Job alerts, recommended jobs, \"complete your profile\" and programmes that pay the user for referring others are not this.",
-    '- Confirmation that an application arrived changes nothing, unless the job is still found: then applied.',
+    '- Confirmation that an application arrived changes nothing, unless the job is still found or asking: then applied.',
     '- Details for a job already at the right status (a new interview time, who the interviewer is): note_job.',
     '- A note says who wrote, what they said, and any date and time, in a line or two. Never a whole email.',
     '- LinkedIn\'s "[name] accepted your invitation": update_person.',
@@ -98,7 +98,7 @@ function system(store: Store, count: number): string {
     'Notes on Gmail:',
     ...GMAIL_PLAYBOOK.map(line => `- ${line}`),
     '',
-    'The tracker (job id | company | role | status):',
+    'The tracker (job id | company | role | status; "asking" waits for a referral and is not applied to yet):',
     ...(tracked.length ? tracked.map(job => `${job.id} | ${job.company} | ${job.role} | ${job.status}`) : ['(no jobs yet)']),
   ].join('\n')
 }
@@ -244,11 +244,13 @@ function recordTools(ctx: RunContext, run: EmailRun): AnyTool[] {
           const job = store.jobs.row(job_id)
           if (!job) return refuse(`There is no job ${job_id}.`)
           if (job.status === status) return refuse(`${job.company} is already at ${status}. Use note_job for new details.`)
-          if (!canMove(job.status, status)) return refuse(`${job.company} is at ${job.status}; moving it to ${status} would go backwards. Use note_job if the email adds something.`)
+          // One someone is helping with may not be applied to yet: word of an application is news then.
+          if (!canMove(job.applyOn ? 'found' : job.status, status)) return refuse(`${job.company} is at ${job.status}; moving it to ${status} would go backwards. Use note_job if the email adds something.`)
           const ref = refOf(email)
           store.transaction(() => {
             const emailId = matched(email, { companyId: job.companyId, jobId: job.id })
             store.jobs.setStatus(job.id, status, { runId: ctx.runId, emailId, text: note })
+            if (status === 'applied') store.afterApplied(job.id, ctx.runId)
             store.jobs.appendNote(job.id, `From the email "${ref.subject}" (${ref.from}, ${ref.date}): ${note}\nEmail: ${ref.link}`)
           })
           ctx.count('moved')
@@ -293,7 +295,7 @@ function recordTools(ctx: RunContext, run: EmailRun): AnyTool[] {
           if (typeof email === 'string') return refuse(email)
           const job = store.jobs.row(job_id)
           if (!job) return refuse(`There is no job ${job_id}.`)
-          if (!ACTIVE_STATUSES.includes(job.status)) return refuse(`${job.company} is at ${job.status}: there is no application to finish.`)
+          if (!ACTIVE_STATUSES.includes(job.status) || job.applyOn) return refuse(`${job.company} is at ${job.status}, and not applied to: there is no application to finish.`)
           const ref = refOf(email)
           store.transaction(() => {
             const emailId = matched(email, { companyId: job.companyId, jobId: job.id })

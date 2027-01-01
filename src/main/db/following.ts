@@ -12,8 +12,8 @@ import type { Referrals } from './referrals'
 
 type Cause = { runId?: number | null; emailId?: number | null }
 
-/** The statuses a job moves between as people help: before them it is not applied to, after them the company has it. */
-const MOVING: readonly Status[] = ['applied', 'outreached', 'following', 'referred']
+/** The statuses a job moves between as people help: before them nobody was asked, after them the company has it. */
+const MOVING: readonly Status[] = ['asking', 'applied', 'outreached', 'following', 'referred']
 
 export type FollowingDeps = {
   jobs: Jobs
@@ -52,7 +52,13 @@ export class Following {
     const waiting = replies.forJob(jobId)
     const isOver = conversations.isCalledClosed(jobId)
     for (const reply of waiting) steps.push(this.ofReply(reply))
+    const referral = referrals.open(jobId)
     for (const ask of outreach.forJob(jobId)) {
+      // Referred, and not applied to yet: the company's email may bring a link.
+      if (!ask.next && ask.state === 'referred' && job.applyOn !== null && !referral && !isOver) {
+        const text = `${ask.name} referred you. The company's email may bring a link`
+        steps.push({ kind: 'wait', jobId, name: ask.name, askId: null, replyId: null, text, short: 'Referred you, no link yet', on: null, from: null, quote: null, since: conversations.lastFrom(ask.personId), followUps: 0 })
+      }
       if (!ask.next) continue
       const base = { jobId, name: ask.name, askId: ask.id, replyId: null, followUps: ask.followUps, since: conversations.lastFrom(ask.personId) }
       if (ask.next.who === 'you') {
@@ -64,7 +70,6 @@ export class Following {
       const { on, from, quote } = ask.next
       steps.push({ ...base, kind: isDue(on, this.today()) ? 'quiet' : 'wait', text: `${ask.name} ${ask.next.text}`, short: bare(ask.next.text), on, from, quote })
     }
-    const referral = referrals.open(jobId)
     if (referral) {
       const name = referral.name || (referral.personId ? (people.get(referral.personId)?.name ?? '') : '')
       const text = `Apply through ${name ? `${firstName(name)}'s` : 'the'} referral link`
@@ -106,7 +111,8 @@ export class Following {
   /**
    * Puts a job where its open steps say it is. Referred once someone did and
    * no link of theirs waits; following up while anyone is helping; back to
-   * outreached when nobody is. A job past these, or not applied to, stays.
+   * outreached when nobody is. One not applied to yet goes back to asking
+   * first instead, and is never referred before it is. A job past these stays.
    * `text` is the line for its history, in place of what the step says.
    */
   settle(jobId: number, cause: Cause = {}, text?: string): void {
@@ -121,7 +127,8 @@ export class Following {
     // A link not used yet, or one the site refused, leaves the referral undone.
     const isUndone = steps.some(step => step.kind === 'link') || (referral?.state === 'refused' && steps.length > 0 && !referred)
     let to: Status = job.status
-    if (isUndone) to = 'following'
+    if (job.applyOn !== null) to = isUndone || steps.length ? 'following' : 'asking'
+    else if (isUndone) to = 'following'
     else if (isReferred) to = 'referred'
     // Set to referred by hand, with nobody named: yours to change.
     else if (job.status === 'referred') to = 'referred'
@@ -133,6 +140,7 @@ export class Following {
 
   private reason(to: Status, steps: NextStep[], by: string): string {
     if (to === 'referred') return `Referred by ${by || 'someone there'}`
+    if (to === 'asking') return 'Nobody is helping with it now: asking goes on'
     if (to !== 'following') return 'Nobody is helping with it now'
     const step = steps[0]!
     const what = { reply: `${step.name} waits for your reply`, todo: `${step.name} waits for something from you`, quiet: `${step.name} has gone quiet`, link: step.text, wait: step.text }[step.kind]

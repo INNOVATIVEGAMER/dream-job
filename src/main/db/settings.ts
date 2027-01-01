@@ -6,6 +6,7 @@ import { DEFAULT_FUNDED, FUNDING_WINDOWS, ROUNDS } from '../../shared/funded'
 import type { FundedSettings } from '../../shared/funded'
 import { isTemplateValid, SLOTS } from '../../shared/referral'
 import { DEFAULT_ROUTINE, isTime } from '../../shared/routine'
+import { ASK_DAYS } from '../../shared/asking'
 import type { RoutineClock, RoutineSettings } from '../../shared/routine'
 import { CURRENCIES, DEFAULT_MODEL, EMAIL_COUNTS, GMAIL_TOOLS, HUNT_WINDOWS, PAY_PERIODS, PORTAL_TOOLS, PORTALS } from '../../shared/types'
 import type {
@@ -127,6 +128,9 @@ export const RoutineSettingsSchema = z.object({
   enabled: z.boolean(),
   time: z.string().refine(isTime, 'Give the time as HH:MM.'),
   requestsPerDay: z.number().int().min(0, 'Requests a day can\'t be below 0.').max(200, 'At most 200 requests a day.'),
+  // Not in a routine saved before these were kept.
+  askFirst: z.boolean().default(true),
+  askDays: z.number().int().min(1, 'Wait a day at least, or turn it off.').max(14, 'Wait 14 days at most.').default(ASK_DAYS),
 })
 
 const ClockSchema = z.object({ since: z.string().nullable(), lastDay: z.string().nullable() })

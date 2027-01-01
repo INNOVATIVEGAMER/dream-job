@@ -1,3 +1,4 @@
+import type { AskingJob, Wait } from './asking'
 import type { LeftJob, RoutineDetail, RoutineSettings, SiteAccount, WakeState } from './routine'
 import type { FollowedJob, NextStep } from './following'
 import type { FundedList, FundedMessageRow, FundedQuery, FundedRun, FundedSettings, FundingHuntOptions, MessageEdit } from './funded'
@@ -69,6 +70,8 @@ export type JobDetail = {
   replies: Reply[]
   /** What is still open with the people helping, the most pressing first. */
   steps: NextStep[]
+  /** Until when it waits for a referral before it is applied to. Null for a job that does not. */
+  wait: Wait | null
 }
 
 /** A past run: its line in history, every step, and, when its sessions were saved, the run as its screen showed it. */
@@ -120,6 +123,10 @@ export type JobAppApi = {
     /** The tracker, company first: each company with its jobs in the view. */
     companies: (query: CompanyQuery) => Promise<CompanyList>
     get: (id: number) => Promise<JobDetail | null>
+    /** The jobs waiting for a referral before they are applied to, each with who was asked and until when it waits. */
+    asking: () => Promise<AskingJob[]>
+    /** The day to apply with no referral, YYYY-MM-DD, as you pick it. */
+    setApplyOn: (id: number, on: string) => Promise<void>
     /** You had applied before a referral came: a message asks for it to go on that application. */
     appliedBefore: (id: number) => Promise<void>
     /** The jobs someone is helping with, each with what is still open on it. */
@@ -324,6 +331,8 @@ export const CHANNELS = [
   'tracker:companies',
   'tracker:get',
   'tracker:following',
+  'tracker:asking',
+  'tracker:setApplyOn',
   'tracker:appliedBefore',
   'tracker:setStatus',
   'tracker:setNotes',

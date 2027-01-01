@@ -10,7 +10,7 @@ import { huntTools, portalIdOf, READ_BY } from '../portals'
 import { defineTool, onePlan } from '../runs/engine'
 import type { AnyTool, FlowSpec, RunContext, RunPlan } from '../runs/engine'
 import { applyPageTool } from './apply-page'
-import { applyOutcome, isQuoted, jobYears, MIN_YEARS, newEvidence, noteReads, postingFor, textsFor, YEARS_QUOTE } from './evidence'
+import { applyOutcome, ClosesSchema, closingDay, isQuoted, jobYears, MIN_YEARS, newEvidence, noteReads, postingFor, textsFor, YEARS_QUOTE } from './evidence'
 import type { Evidence } from './evidence'
 
 /** Jobs per session: enough to be worth a session, few enough to finish well inside its turns. */
@@ -31,6 +31,9 @@ function portalOf(row: Job): Portal | null {
 /** The company's apply page already saved on a job, if any. */
 const savedApplyOf = (row: Job): string | null => (row.link && !isPortalLink(row.link) ? row.link : null)
 
+/** Not applied to yet: found, or waiting for a referral. */
+const isNew = (row: Job): boolean => row.status === 'found' || row.applyOn !== null
+
 /** A job the check can read: on a portal by its id or posting link, or by its saved apply page. */
 export function isCheckable(row: Job): boolean {
   const portal = portalOf(row)
@@ -46,7 +49,7 @@ function rowLine(row: Job): string {
     portal && READ_BY[portal] === 'link' && row.portalLink ? `${portal}_read_job, link ${row.portalLink}` : '',
     savedApplyOf(row) ? `apply page saved: ${savedApplyOf(row)}` : '',
   ].filter(Boolean)
-  return `- Job ${row.id}: ${row.company}, ${row.role}, ${row.status === 'found' ? 'not applied to yet' : 'already applied to'} (${reads.join('; ')})`
+  return `- Job ${row.id}: ${row.company}, ${row.role}, ${isNew(row) ? 'not applied to yet' : 'already applied to'} (${reads.join('; ')})`
 }
 
 function system(rows: Job[]): string {
@@ -86,6 +89,7 @@ function recordTool(ctx: RunContext, store: Store, rows: Job[], evidence: Eviden
       work_mode: z.enum(WORK_MODES).nullable().describe('As the final page states it, or null to keep what was recorded'),
       min_years: z.number().int().min(0).max(40).nullable().describe(MIN_YEARS),
       years_quote: z.string().max(300).describe(YEARS_QUOTE),
+      closes: ClosesSchema,
       notes: z.string().max(1000).describe('What differs from what was recorded, or what an unreadable page showed. "" when nothing'),
     },
     input =>
@@ -112,9 +116,11 @@ function recordTool(ctx: RunContext, store: Store, rows: Job[], evidence: Eviden
         if (typeof apply === 'string') return refuse(apply)
         const years = jobYears(input.min_years, input.years_quote, evidence, read, [savedApply, read?.applyUrl])
         if (typeof years === 'string') return refuse(years)
+        const closesOn = closingDay(input.closes, texts)
+        if (closesOn && typeof closesOn === 'object') return refuse(closesOn.error)
 
         const jobs = store.jobs
-        const isFound = row.status === 'found'
+        const isFound = isNew(row)
         const isNewLink = !!apply?.link && linkKey(apply.link) !== linkKey(row.link ?? '')
         // A job not applied to yet that turns out to ask more than the ceiling leaves Found, as the hunt would have left it.
         const ceiling = store.settings.preferences().ceilingYears
@@ -134,6 +140,7 @@ function recordTool(ctx: RunContext, store: Store, rows: Job[], evidence: Eviden
             }
           } else {
             jobs.setPosting(row.id, apply?.state ?? 'open', apply?.note ?? null)
+            if (closesOn) store.asking.setCloses(row.id, closesOn)
           }
           if (input.notes.trim()) jobs.appendNote(row.id, `Posting check (run ${ctx.runId}): ${input.notes.trim()}`)
           if (tooSenior) jobs.discard(row.id, years.quote!, 'over-ceiling', ctx.runId)
