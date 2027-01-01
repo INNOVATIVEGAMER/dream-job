@@ -10,7 +10,8 @@ import { clickPoint, markSite, portalTool, refuse, say, sleep, waitFor } from '.
  * - A search lists conversations newest first, 50 a page: one tr.zA per
  *   conversation, tr.zE when unread. The sender is an element with `email` and
  *   `name` attributes, the subject carries data-legacy-thread-id (the
- *   conversation's id), and td.xW's span has the full date as its title.
+ *   conversation's id), .y2 the start of the newest message, and td.xW's span
+ *   has the full date as its title.
  *   Page two is the same search with /p2.
  * - The inbox view shows only the Primary tab; a search for in:inbox covers
  *   every tab. Promotions are left out.
@@ -41,12 +42,14 @@ export const LIST_SCRIPT = String.raw`(() => {
     const sender = r.querySelector('[email]');
     const subject = r.querySelector('[data-legacy-thread-id]');
     const date = r.querySelector('td.xW span[title], .xW span[title]');
+    const snippet = r.querySelector('.y2');
     return {
       threadId: subject ? subject.getAttribute('data-legacy-thread-id') : '',
       fromName: sender ? clean(sender.getAttribute('name') || sender.innerText) : '',
       fromEmail: sender ? sender.getAttribute('email') || '' : '',
       subject: clean(subject ? subject.innerText : ''),
       date: date ? date.getAttribute('title') || clean(date.innerText) : '',
+      snippet: clean(snippet ? snippet.innerText : '').replace(/^[-–]\s*/, '').slice(0, 300),
       unread: r.classList.contains('zE'),
     };
   }).filter(r => r.threadId);

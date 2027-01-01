@@ -104,6 +104,7 @@ Cmd J opens a chat on any screen. It reads your tracker, changes statuses and no
 - Applications go out without a review: starting an apply run, or turning on the daily routine, is your go-ahead. Stop a run, or discard one job in it, at any time.
 - It never solves a CAPTCHA, never enters payment details or an ID, never types your own passwords, and never guesses an answer about you. A job that needs one of these is left for you.
 - Claude writes to people in three ways only: your saved referral message, word for word; replies and follow-ups on LinkedIn, which go only when you press Send; and emails to people at funded startups, each one read and approved by you first.
+- To find a code or link a careers site emailed you, Claude may see who wrote to you in those few minutes and how each email starts, with any codes hidden. Emails about payments, or from Google, LinkedIn and the like, are left out.
 - Reading a conversation on LinkedIn marks it as read there. A chat that is not about a job is not kept.
 - Sending from Gmail is off until you turn it on. Until then the app fills in each approved email and you press Send.
 

@@ -34,6 +34,21 @@ export function isSiteMail(row: MailRow, host: string, company: string, isReset 
   return name.length >= 4 && (key(row.fromName).includes(name) || key(from).includes(name))
 }
 
+/** Mail about the user's money, whose codes are for nobody else. */
+const ABOUT_MONEY = /bank|\b(upi|transaction|txn|debit(ed)?|credit(ed)?|payment|wallet|net ?banking|inr|rs\.?)\b|₹/i
+/** What a site's email about getting in speaks of, in its subject or its first lines. */
+const ABOUT_ACCESS = /(code|verif|confirm|activat|one.?time|otp|passcode|password|sign.?in|log.?in|sign.?up|regist|account|access|profile|candidate|applica|magic link|complete|continue)/i
+
+/**
+ * Whether an email could be the one a site just sent though nothing in who
+ * wrote it says so: many sites mail from the hiring system behind them, or a
+ * bare "noreply". Who it is really from is for Claude to judge.
+ */
+export const mayBeSiteMail = (row: MailRow & { snippet: string }): boolean => {
+  const words = `${row.subject} ${row.snippet}`
+  return ABOUT_ACCESS.test(words) && !ABOUT_MONEY.test(`${words} ${row.fromName} ${row.fromEmail.split('@')[1] ?? ''}`)
+}
+
 const isCode = (token: string): boolean => /\d/.test(token) || (/[a-z]/.test(token) && /[A-Z]/.test(token)) || (token.length >= 6 && /^[A-Z]+$/.test(token))
 
 /** The one-time code an email gives: on a line of its own near the word code, or right after it. */
@@ -42,16 +57,32 @@ export function codeIn(text: string): string | null {
   if (!near.test(text)) return null
   const lines = text.split(/\n/).map(line => line.trim())
   for (const [i, line] of lines.entries()) {
-    const token = line.replace(/\s+/g, '')
-    // Some mails space the digits out: "1 2 3 4 5 6".
-    const isSpaced = /^(\w\s){3,9}\w$/.test(line)
+    const token = line.replace(/^(\d{3,4})[ -](\d{3,4})$/, '$1$2').replace(/\s+/g, '')
+    // Some mails space the digits out: "1 2 3 4 5 6", or halve them: "123 456".
+    const isSpaced = /^(\w\s){3,9}\w$/.test(line) || /^\d{3,4} \d{3,4}$/.test(line)
     if (!/^[A-Za-z0-9]{4,10}$/.test(token) || (/\s/.test(line) && !isSpaced) || !isCode(token)) continue
     if (lines.slice(Math.max(0, i - 6), i + 4).some(one => one !== line && near.test(one))) return token
   }
-  const after = /\b(?:code|passcode|otp|pin)\b[^A-Za-z0-9]{0,12}(?:is|for[^:.\n]{0,80}is|:)?[^A-Za-z0-9]{0,12}([A-Za-z0-9]{4,10})\b/gi
-  for (const match of text.matchAll(after)) if (isCode(match[1]!)) return match[1]!
+  const after = /\b(?:code|passcode|otp|pin)\b[^A-Za-z0-9]{0,12}(?:is|for[^:.\n]{0,80}is|:)?[^A-Za-z0-9]{0,12}(\d{3,4}[ -]\d{3,4}|[A-Za-z0-9]{4,10})\b/gi
+  for (const match of text.matchAll(after)) if (isCode(match[1]!)) return match[1]!.replace(/[ -]/g, '')
   const before = /\b(\d{4,8})\b[^.\n]{0,40}\b(?:code|passcode|otp)\b/i.exec(text)
   return before ? before[1]! : null
+}
+
+/** What a code can look like anywhere in a text: digits, whole or in two halves, letters with digits, capitals alone, or letters mixed as no word is. */
+const LOOKS_LIKE_CODE = /\b(?:\d{3,4}[ -]\d{3,4}|[A-Za-z0-9]{3,5}-[A-Za-z0-9]{3,5}|(?:\d ){3,7}\d|[A-Za-z0-9]{4,10})\b/g
+const isLikeCode = (token: string): boolean => /\d/.test(token) || /^[A-Z]{6,}$/.test(token) || /^[A-Za-z]*[a-z][A-Z][A-Za-z]*$/.test(token)
+
+/** A text with everything that may be a code in it numbered in place of shown, and what each number stands for. */
+export function hideCodes(text: string): { text: string; codes: string[] } {
+  const codes: string[] = []
+  const shown = text.replace(LOOKS_LIKE_CODE, token => {
+    if (!isLikeCode(token)) return token
+    const code = /^[\d -]+$/.test(token) ? token.replace(/[ -]/g, '') : token
+    const at = codes.indexOf(code)
+    return `(hidden ${at >= 0 ? at + 1 : codes.push(code)})`
+  })
+  return { text: shown, codes }
 }
 
 /** The link an email gives to confirm the address or sign in, by its words. */
