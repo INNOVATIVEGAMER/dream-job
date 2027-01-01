@@ -14,7 +14,7 @@ import { go } from '../../lib/router'
 import { useAppStatus } from '../../lib/status'
 import { attempt } from '../../ui/common'
 import { End, ListBox, ListRow, Rows } from '../../ui/fields'
-import { Button, Input, Switch } from '../../ui/nx'
+import { Button, Input, Label, Switch } from '../../ui/nx'
 import { nextText } from '../Routine'
 
 const STEP: Record<RoutineStepKey, { icon: ReactNode; does: string }> = {
@@ -23,11 +23,11 @@ const STEP: Record<RoutineStepKey, { icon: ReactNode; does: string }> = {
   replies: { icon: <ChatCircleIcon size={18} />, does: 'Everything new on LinkedIn. Replies and follow-ups wait for you' },
   referral: { icon: <ChatTextIcon size={18} />, does: `One for each who accepted, and ${MESSAGES_FROM_BEFORE} more. ${MESSAGES_PER_COMPANY} a company` },
   hunt: { icon: <MagnifyingGlassIcon size={18} />, does: 'Every board turned on' },
-  apply: { icon: <PaperPlaneTiltIcon size={18} />, does: 'Every found job' },
+  apply: { icon: <PaperPlaneTiltIcon size={18} />, does: 'Every found job, and those whose wait is over' },
   connect: { icon: <UserPlusIcon size={18} />, does: `Up to ${REQUESTS_PER_COMPANY} a company` },
 }
 
-const isValid = (value: RoutineSettings): boolean => isTime(value.time) && Number.isInteger(value.requestsPerDay) && value.requestsPerDay >= 0 && value.requestsPerDay <= 200
+const isValid = (value: RoutineSettings): boolean => isTime(value.time) && Number.isInteger(value.requestsPerDay) && value.requestsPerDay >= 0 && value.requestsPerDay <= 200 && Number.isInteger(value.askDays) && value.askDays >= 1 && value.askDays <= 14
 
 /** Whether macOS wakes the computer for the routine. macOS keeps the time itself and asks for a password to change it, so a new routine time is sent to it with a press. */
 function WakeControl({ time }: { time: string }): JSX.Element {
@@ -126,6 +126,36 @@ export function RoutineSection({ settings }: { settings: SettingsValue }): JSX.E
                     value={Number.isNaN(routine.requestsPerDay) ? '' : String(routine.requestsPerDay)}
                     onChange={event => set({ requestsPerDay: event.target.value === '' ? Number.NaN : Number(event.target.value) })}
                   />
+                </div>
+              </End>
+            ),
+          },
+          {
+            label: 'Ask for a referral first',
+            id: 'routine-ask-first',
+            tip: 'At scaleups and large companies: an application sent first can keep a referral from counting. Startups are applied to the same day. Turned off, jobs that wait now are applied to in the next routine.',
+            control: (
+              <End>
+                <div className="nx:flex nx:items-center nx:gap-3">
+                  {routine.askFirst && (
+                    <>
+                      <Label htmlFor="routine-ask-days" className="nx:typography-body-small nx:text-muted-foreground">
+                        Then apply after
+                      </Label>
+                      <div className="nx:w-16">
+                        <Input
+                          id="routine-ask-days"
+                          type="number"
+                          min={1}
+                          max={14}
+                          value={Number.isNaN(routine.askDays) ? '' : String(routine.askDays)}
+                          onChange={event => set({ askDays: event.target.value === '' ? Number.NaN : Number(event.target.value) })}
+                        />
+                      </div>
+                      <span className="nx:typography-body-small nx:text-muted-foreground">{routine.askDays === 1 ? 'day' : 'days'}</span>
+                    </>
+                  )}
+                  <Switch id="routine-ask-first" checked={routine.askFirst} onCheckedChange={askFirst => set({ askFirst })} />
                 </div>
               </End>
             ),

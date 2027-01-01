@@ -154,7 +154,7 @@ export function CompanyScreen({ id, asking = false }: { id: number; asking?: boo
       ? UNDISCLOSED_WHY
       : applied.length
         ? 'Every job you applied to here asks more than a year past your experience'
-        : 'Asks point at a job you have applied to'
+        : 'Asks point at a job you applied to, or one at Asking first'
   // Requests point at a job: one found, or one applied to that is still in play.
   const requestable = [...jobs.filter(job => job.status === 'found'), ...applied]
   const canRequest = requestable.some(fits)

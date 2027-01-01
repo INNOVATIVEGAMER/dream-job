@@ -73,6 +73,7 @@ export function FollowingTable({ rows }: { rows: FollowedJob[] }): JSX.Element {
                   <span className="nx:typography-body-small nx:text-muted-foreground nx:line-clamp-1" title={job.role}>
                     {job.role}
                   </span>
+                  {job.applyOn && <span className="nx:typography-body-small nx:text-muted-foreground">Not applied yet</span>}
                 </div>
               </TableCell>
               <TableCell>

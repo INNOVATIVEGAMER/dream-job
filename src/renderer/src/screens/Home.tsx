@@ -74,6 +74,7 @@ const NEED_ICON: Record<NeedsYou['icon'], ReactNode> = {
 /** Home's line of numbers: each a status, and the tracker view of the same name. */
 const METRICS: [Status, string][] = [
   ['found', 'found to apply'],
+  ['asking', 'asking first'],
   ['applied', 'applied'],
   ['outreached', 'outreached'],
   ['following', 'following up'],

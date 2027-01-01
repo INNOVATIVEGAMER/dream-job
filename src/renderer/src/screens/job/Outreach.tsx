@@ -112,12 +112,12 @@ export function OutreachTable({ job, outreach, conversations, replies, steps }: 
     conversation?.messages.filter(message => message.by === 'them' && !(since && Date.parse(message.at) < Date.parse(since.slice(0, 10)))).at(-1)
   // Anyone still on it, or who was and went quiet.
   const helper = steps.find(step => step.kind === 'wait') ?? steps.find(step => step.kind === 'quiet')
-  const foot =
-    job.status !== 'following' || !helper
-      ? 'Each routine reads their replies and sets this. You can change it.'
-      : helper.kind === 'wait'
-        ? `While ${firstName(helper.name)} is helping, nobody new at ${job.company} is asked about this job.`
-        : `After ${MOST_FOLLOW_UPS} follow-ups with no answer, the job goes back to Outreached and others here are asked.`
+  const footOf = (): string => {
+    if (job.status === 'asking') return 'When someone else here accepts, the next routine asks them too.'
+    if (job.status !== 'following' || !helper) return 'Each routine reads their replies and sets this. You can change it.'
+    if (helper.kind === 'wait') return `While ${firstName(helper.name)} is helping, nobody new at ${job.company} is asked about this job.`
+    return `After ${MOST_FOLLOW_UPS} follow-ups with no answer, the job goes back to ${job.applyOn ? 'Asking first' : 'Outreached'} and others here are asked.`
+  }
   return (
     <div className="nx:flex nx:flex-col nx:gap-3">
       {replies.map(reply => (
@@ -186,7 +186,7 @@ export function OutreachTable({ job, outreach, conversations, replies, steps }: 
           </TableBody>
         </Table>
       )}
-      {outreach.length > 0 && <span className={quiet}>{foot}</span>}
+      {outreach.length > 0 && <span className={quiet}>{footOf()}</span>}
     </div>
   )
 }

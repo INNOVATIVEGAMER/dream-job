@@ -70,6 +70,7 @@ import { checkPostings, sendRequests } from '../ui/CommandMenu'
 import { fitList, RailFilters, toggled } from '../ui/RailFilters'
 import type { RailFilter } from '../ui/RailFilters'
 import { attempt, ErrorNote, Hidden, Loading, Page, StatusBadge } from '../ui/common'
+import { AskingTable } from './AskingTable'
 import { FollowingTable } from './FollowingTable'
 import { LeftTable } from './Routine'
 import {
@@ -306,7 +307,7 @@ function DiscardedTable({ jobs }: { jobs: JobRow[] }): JSX.Element {
 }
 
 /** The tabs a job moves through, in order. Closed and Discarded are where jobs leave. */
-const PIPELINE: TrackerTab[] = ['found', 'applied', 'outreached', 'following', 'referred', 'interview', 'offer']
+const PIPELINE: TrackerTab[] = ['found', 'asking', 'applied', 'outreached', 'following', 'referred', 'interview', 'offer']
 const EXITS: { tab: TrackerTab; icon: JSX.Element }[] = [
   { tab: 'closed', icon: <XCircleIcon /> },
   { tab: 'discarded', icon: <ArchiveIcon /> },
@@ -495,8 +496,8 @@ function Tracker({ adding = false, view }: { adding?: boolean; view: TrackerTab 
   const [pickedModes, setPickedModes] = useState<WorkMode[] | null>(saved.modes)
   const [reason, setReason] = useState<DiscardReason | 'all'>(saved.reason)
   // Opens on the modes the user prefers, until they pick their own.
-  // Following up is a list of moves: none is hidden for its mode, unless they picked one.
-  const modes = pickedModes ?? (view === 'following' ? [] : defaultModes) ?? []
+  // Asking first and Following up are lists of what is going on: no job is hidden for its mode, unless they picked one.
+  const modes = pickedModes ?? (view === 'following' || view === 'asking' ? [] : defaultModes) ?? []
   // Discarded jobs show no star and carry no score, so those filters wait there.
   const isDiscardedView = view === 'discarded'
   const shown: CompanyQuery = { ...filters, view, modes, starred: isDiscardedView ? null : filters.starred, minScore: isDiscardedView ? null : filters.minScore }
@@ -507,6 +508,7 @@ function Tracker({ adding = false, view }: { adding?: boolean; view: TrackerTab 
   const [isAdding, setAdding] = useState(adding)
   const list = useData(() => api.tracker.companies(shown), [JSON.stringify(shown)], ['jobs', 'people'])
   const followed = useData(() => (view === 'following' ? api.tracker.following() : Promise.resolve([])), [view], ['jobs', 'people', 'routine'])
+  const asked = useData(() => (view === 'asking' ? api.tracker.asking() : Promise.resolve([])), [view], ['jobs', 'people', 'routine', 'settings'])
   const isBusy = status?.run?.status === 'running' || status?.run?.status === 'waiting'
 
   useEffect(() => {
@@ -718,7 +720,13 @@ function Tracker({ adding = false, view }: { adding?: boolean; view: TrackerTab 
   const moves = isFollowing ? (followed.data ?? []).filter(one => jobsById.has(one.job.id)) : []
   const yours = moves.filter(one => one.steps.some(isYours)).length
   const followingSummary = `${isFiltered ? `${moves.length} of ` : ''}${plural(followed.data?.length ?? 0, 'job')}${yours ? `, ${yours} ${yours === 1 ? 'is' : 'are'} your move` : ''}`
-  const summary = isFollowing ? followingSummary : `${isFiltered ? `${isDiscarded ? discarded.length : companies.length} of ` : ''}${total}${isDiscarded ? ' a hunt ruled out' : ''}`
+  // So does Asking first, by who was asked and until when it waits.
+  const isAsking = view === 'asking'
+  const waits = isAsking ? (asked.data ?? []).filter(one => jobsById.has(one.job.id)) : []
+  const due = waits.filter(one => one.wait.isNext).length
+  const isRoutineOff = waits.some(one => !one.wait.isRoutineOn)
+  const askingSummary = `${isFiltered ? `${waits.length} of ` : ''}${plural(asked.data?.length ?? 0, 'job')}${isRoutineOff ? '. The daily routine is off, so nothing is asked or applied to by itself' : due ? `, ${due} ${due === 1 ? 'is' : 'are'} applied to in the next routine` : ''}`
+  const summary = isAsking ? askingSummary : isFollowing ? followingSummary : `${isFiltered ? `${isDiscarded ? discarded.length : companies.length} of ` : ''}${total}${isDiscarded ? ' a hunt ruled out' : ''}`
   const isEmpty = isDiscarded ? discarded.length === 0 : companies.length === 0
   const viewName = TRACKER_VIEW_NAMES[view].toLowerCase()
 
@@ -765,7 +773,9 @@ function Tracker({ adding = false, view }: { adding?: boolean; view: TrackerTab 
                         ? 'Jobs a hunt rules out land here, with the words that ruled them out.'
                         : view === 'found'
                           ? 'A hunt adds jobs here.'
-                          : isFollowing
+                          : isAsking
+                            ? 'New jobs at scaleups and large companies wait here for a referral before they are applied to.'
+                            : isFollowing
                             ? 'Jobs land here when someone will refer you, check or ask around.'
                             : 'Try another tab.'}
                     </EmptyStateDescription>
@@ -774,6 +784,8 @@ function Tracker({ adding = false, view }: { adding?: boolean; view: TrackerTab 
               </div>
             ) : isDiscarded ? (
               <DiscardedTable jobs={discarded} />
+            ) : isAsking ? (
+              <AskingTable rows={waits} />
             ) : isFollowing ? (
               <FollowingTable rows={moves} />
             ) : (

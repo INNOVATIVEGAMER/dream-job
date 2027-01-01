@@ -34,6 +34,7 @@ import {
 import { AskReferralDialog } from './AskReferral'
 import { OutreachTable } from './job/Outreach'
 import { linkText, ReferralSection } from './job/Referral'
+import { ReferralFirst } from './job/ReferralFirst'
 import { SignIn, SignIns } from './job/SignIn'
 import { FormView } from './run/Form'
 
@@ -108,7 +109,7 @@ export function JobScreen({ id }: { id: number }): JSX.Element {
     )
   }
 
-  const { company, people, outreach, activity, companyJobs, applications, applied, logins, referral, conversations, replies, steps } = detail.data
+  const { company, people, outreach, activity, companyJobs, applications, applied, logins, referral, conversations, replies, steps, wait } = detail.data
   // Sites signed in to for an application that has not gone out, each as it was last time.
   const sentIn = new Set(applications.map(application => application.runId))
   const sentHosts = new Set(logins.filter(login => sentIn.has(login.runId)).map(login => login.host))
@@ -139,7 +140,7 @@ export function JobScreen({ id }: { id: number }): JSX.Element {
       disabled={!isActive || hidden || !!tooSenior}
       title={
         !isActive
-          ? 'Asks point at a job you have applied to'
+          ? 'Asks point at a job you applied to, or one at Asking first'
           : hidden
             ? UNDISCLOSED_WHY
             : tooSenior
@@ -217,6 +218,7 @@ export function JobScreen({ id }: { id: number }): JSX.Element {
                 ]}
               />
             </div>
+            {wait && wait.from !== 'link' && <ReferralFirst job={job} wait={wait} onApply={() => void apply()} />}
             {referral && <ReferralSection referral={referral} job={job} applied={applied} onApply={() => void apply()} />}
             {job.scoreReasons.length > 0 && (
               <Group title={`Why it scored ${job.score ?? ''}`}>
@@ -250,7 +252,7 @@ export function JobScreen({ id }: { id: number }): JSX.Element {
                 }
               >
                 <span className="nx:typography-body-small">{capitalize(peopleLine(people))}</span>
-                {job.status === 'found' && <span className="nx:typography-body-small nx:text-muted-foreground">You can ask them for a referral once you have applied.</span>}
+                {job.status === 'found' && <span className="nx:typography-body-small nx:text-muted-foreground">To ask them for a referral before you apply, set the status to Asking first.</span>}
               </Group>
             )}
             {applications.length > 0 && (

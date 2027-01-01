@@ -65,6 +65,8 @@ Blank connection requests to up to 10 new people per company, never with a note:
 
 It reads what they write back on LinkedIn: who referred you, who will, who has left, and whether the job is filled. When someone asks you something, a reply is written from your saved answers and waits on the job's page: you change it or what is attached if you like, and press Send. A job a recruiter offers goes through the same checks as one a hunt finds. Scams are marked, and never answered.
 
+A new job at a scaleup or a large company isn't applied to at once, since an application sent first can keep a referral from counting. It waits in Asking first, five days unless you set another number: requests go out the day it is found, and people are asked as they accept. When someone is helping it waits up to fourteen. A referral link is applied through as soon as it comes. With nobody able to help, or a day before the posting closes, it is applied to as usual. Startups are applied to the same day, and Apply now skips the wait.
+
 While someone is helping, the job sits in Following up, with what is open, whose move it is and by when. The date is the one they gave, or five days after the last message. When it passes with no word, a follow-up is written from that chat for you to send, two at most. Meanwhile nobody new there is asked about the job.
 
 When a company emails you a link because someone referred you, the app applies through that link and says who referred you. If the company already has your application, nothing is withdrawn: it writes a message asking the person to add their referral to it. You can say so yourself, before it tries.
