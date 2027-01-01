@@ -1,5 +1,6 @@
 import { z } from 'zod'
 
+import { localDay } from '../../shared/routine'
 import type { LeftNote } from '../../shared/routine'
 import { AT_ONCE, PORTALS } from '../../shared/types'
 import { cleanLink, isPortalLink } from '../../shared/links'
@@ -18,6 +19,11 @@ import { answersText, preferencesText, profileText, WRITING_RULES } from './cont
 
 const Output = z.object({
   outcome: z.enum(['applied', 'already-applied', 'not-applied', 'closed']),
+  applied_on: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .optional()
+    .describe('With already-applied: the day the site says that application was made, YYYY-MM-DD, only when it shows one'),
   summary: z.string().describe('One line for the job: what happened'),
 })
 
@@ -32,16 +38,36 @@ function portalOf(row: Job): Portal | null {
   return (PORTALS as readonly string[]).includes(key) ? (key as Portal) : null
 }
 
+/** Not applied to yet. */
+const isNew = (row: Pick<Job, 'status'>): boolean => row.status === 'found'
+
+/** The day a referral came: the company's email about it, or when the app learned of it. */
+function dayOf(referral: Referral): string {
+  const sent = Date.parse((referral.email?.date ?? '').replace(/[\u202f\u00a0]/g, ' ').replace(/^\w{3}, /, ''))
+  return localDay(new Date(Number.isNaN(sent) ? referral.at : sent))
+}
+
+/**
+ * Whether the application a site already has is the one the referral made:
+ * many systems open it the day someone refers the user, and ask for the rest
+ * by email. `own` is the day of the user's own application, if there was one.
+ */
+export const isReferrals = (appliedOn: string | undefined, came: string, own: string | null): boolean => !!appliedOn && appliedOn >= came && (own === null || own < came)
+
+/** What a form is told of someone who referred the user. */
+const whoReferred = (name: string): string => `- Where the form asks how the user heard about the job, the answer is an employee referral (or the nearest choice to it), and who referred them is ${name || 'an employee'}.${name ? '' : ' Leave a field for their name empty when it is optional.'}`
+
 /** How to apply through a referral: the link carries it, and nothing the user sent before is touched. */
 function howToUseReferral(referral: Referral, row: Job): string[] {
-  const who = referral.name || 'an employee'
+  const came = dayOf(referral)
   return [
     `- ${referral.name || 'Someone at the company'} referred the user for this job, and the company emailed a link that carries the referral. Start with open_page on exactly this link: ${referral.link}`,
     '- Apply only from there: never look the job up another way, since an application without the link loses the referral.',
-    `- Where the form asks how the user heard about the job, the answer is an employee referral (or the nearest choice to it), and who referred them is ${who}.${referral.name ? '' : ' Leave a field for their name empty when it is optional.'}`,
-    row.status === 'found'
+    whoReferred(referral.name),
+    `- The referral came on ${came}. Many sites open an application that day and ask the user to finish it. If the site says they already applied to this job, look at the date it gives: on or after ${came}, it is the referral's own, so finish what it still asks for, such as forms listed as open, and give that date in applied_on.`,
+    isNew(row)
       ? ''
-      : '- The user has applied to this company before. If the site says they already applied to this job, or shows that application, stop there: never withdraw, change or replace it. Finish with "already-applied", and say what the page says about it.',
+      : '- The user has also applied to this job before the referral. An application dated before it, or with no date, is that one: stop there, and never withdraw, change or replace it. Finish with "already-applied", and say what the page says about it.',
     '- If the link does not open, or says it has expired: try once more, then hand_to_user with what "other", saying so.',
   ].filter(Boolean)
 }
@@ -269,13 +295,13 @@ function keepLogin(ctx: RunContext, row: Job, login: LoginSeen & { hasFailed?: b
 function keep(store: Store, row: Job, referral: Referral | null, record: ApplyRecord, summary: string, runId: number, lane: string): void {
   const sent = record.sent!
   store.transaction(() => {
-    if (row.status === 'found') store.jobs.markApplied(row.id, noteOf(record, referral, summary), runId)
+    if (isNew(row)) store.jobs.markApplied(row.id, noteOf(record, referral, summary), runId)
     else store.jobs.appendNote(row.id, noteOf(record, referral, summary))
     if (referral) {
       store.settleReferral(row.id, 'applied', summary, runId)
     }
     store.routine.clear(row.id)
-    store.applications.add({ jobId: row.id, runId, lane, route: sent.route, byUser: sent.byUser, referredBy: referral ? referral.name : null, form: sent.form })
+    store.applications.add({ jobId: row.id, runId, lane, route: sent.route, byUser: sent.byUser, referredBy: referral?.name ?? null, form: sent.form })
     const host = sent.route === 'company-site' ? hostOf(sent.form?.url ?? '') : null
     if (host) store.logins.sent(row.id, runId, host)
   })
@@ -308,20 +334,36 @@ function finish(store: Store, row: Job, referral: Referral | null, record: Apply
   // A submit the app saw go through settles it, whatever the answer says.
   if (record.sent) {
     keep(store, row, referral, record, answer.summary, ctx.runId, ctx.lane)
+    // A referral's application can have several forms: one that only the user can fill in is still theirs to do.
+    const rest = referral ? (ctx.away?.left() ?? null) : null
+    if (referral && rest) return leaveIt(store, row, ctx, { reason: 'unfinished', need: rest.need, link: referral.link })
     return `Applied to ${row.company}${referral ? ` through ${referral.name ? `${referral.name}'s` : 'the'} referral` : ''}${record.sent.byUser ? ': you pressed submit' : ''}.`
   }
   if (referral) {
+    const own = store.appliedOn(row.id)
+    if (answer.outcome === 'already-applied' && isReferrals(answer.applied_on, dayOf(referral), own && localDay(new Date(own)))) {
+      // The one the referral opened. Whatever it still asks for stays on the user's list.
+      const left = ctx.away?.left() ?? null
+      store.transaction(() => {
+        if (isNew(row)) store.jobs.setStatus(row.id, 'applied', { text: `Applied by ${referral.name ? `${referral.name}'s` : 'the'} referral` })
+        store.settleReferral(row.id, 'applied', answer.summary, ctx.runId)
+        store.jobs.appendNote(row.id, `The site has the application that ${referral.name ? `${referral.name}'s` : 'the'} referral made on ${answer.applied_on}. ${answer.summary}`)
+        if (left) store.routine.leave(row.id, { reason: 'unfinished', need: left.need, link: referral.link }, ctx.runId)
+        else store.routine.clear(row.id)
+      })
+      return left ? `Left for you: ${left.need}` : `${row.company} has the application from ${referral.name ? `${referral.name}'s` : 'the'} referral.`
+    }
     if (answer.outcome === 'already-applied') {
       store.transaction(() => {
         // Applied to before this run, which sent nothing: it is not one of the run's own.
-        if (row.status === 'found') store.jobs.setStatus(row.id, 'applied', { text: 'Already applied to' })
+        if (isNew(row)) store.jobs.setStatus(row.id, 'applied', { text: 'Already applied to' })
         store.settleReferral(row.id, 'refused', answer.summary, ctx.runId)
         store.jobs.appendNote(row.id, `${row.company} already had an application, so it did not take the one with ${referral.name ? `${referral.name}'s` : 'the'} referral. ${answer.summary}`)
         store.routine.clear(row.id)
       })
       return `${row.company} already has your application: the referral is not on it yet.`
     }
-    if (answer.outcome === 'closed' && row.status !== 'found') {
+    if (answer.outcome === 'closed' && !isNew(row)) {
       store.transaction(() => {
         store.settleReferral(row.id, 'closed', answer.summary, ctx.runId)
         rows.setPosting(row.id, 'closed', answer.summary)
@@ -416,7 +458,7 @@ export function applySpec(store: Store, row: Job, resumeText: string | null, isA
         return 'Already sent when you discarded it, so the job stays applied.'
       }
       // Applied to before: only the referral goes unused.
-      if (row.status !== 'found') return 'Left by you: not applied through the referral. The job stays as it was.'
+      if (!isNew(row)) return 'Left by you: not applied through the referral. The job stays as it was.'
       store.jobs.discard(row.id, 'You discarded it while it was being applied to', 'other', runId)
       return 'Discarded by you, not applied.'
     },
@@ -449,8 +491,12 @@ export function applyPlan(store: Store, rows: Job[], resumeText: string | null, 
       const statuses = rows.map(row => {
         const referral = store.referrals.get(row.id)?.state
         if (referral === 'applied') return 'applied'
-        if (referral === 'refused' || (referral === 'closed' && row.status !== 'found')) return 'refused'
-        return row.status === 'found' || !store.referrals.open(row.id) ? store.jobs.row(row.id)?.status : 'found'
+        if (referral === 'refused' || (referral === 'closed' && !isNew(row))) return 'refused'
+        const now = store.jobs.row(row.id)
+        if (!now || isNew(now)) return 'found'
+        if (now.status === 'dead' || now.status === 'discarded') return now.status
+        // Applied to just now, wherever the people asked have moved it since.
+        return isNew(row) ? 'applied' : store.referrals.open(row.id) ? 'found' : now.status
       })
       const applied = statuses.filter(status => status === 'applied').length
       const refused = statuses.filter(status => status === 'refused').length
@@ -458,11 +504,15 @@ export function applyPlan(store: Store, rows: Job[], resumeText: string | null, 
       const discarded = statuses.filter(status => status === 'discarded').length
       // Sessions are in the rows' order: one that did not finish counts only if its job is still waiting.
       const waiting = new Set(store.routine.left().map(one => one.job.id))
-      const left = rows.filter(row => waiting.has(row.id)).length
+      const isOut = (i: number): boolean => statuses[i] === 'applied' || statuses[i] === 'refused'
+      const left = rows.filter((row, i) => waiting.has(row.id) && !isOut(i)).length
+      // Sent, with a form of its own that only the user can fill in.
+      const toFinish = rows.filter((row, i) => waiting.has(row.id) && isOut(i)).length
       const rest = rows.length - applied - refused - dead - discarded - left
       const unfinished = outcomes.filter((outcome, i) => outcome.status !== 'done' && statuses[i] === 'found' && !waiting.has(rows[i]!.id)).length
       return [
         `${applied} of ${rows.length} applied.`,
+        toFinish ? `${toFinish} of them with a step left for you.` : '',
         refused ? `${refused} did not take the referral.` : '',
         dead ? `${dead} no longer taking applications.` : '',
         discarded ? `${discarded} discarded.` : '',

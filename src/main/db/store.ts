@@ -491,7 +491,7 @@ export class Store {
   }
 
   /** When a job was first applied to, before any referral: from its application, or its history when that was not kept. */
-  private appliedOn(jobId: number): string | null {
+  appliedOn(jobId: number): string | null {
     const first = this.firstSent(jobId)?.sent
     return first ?? this.activity.forJob(jobId).reverse().find(row => row.kind === 'status' && row.toState === 'applied')?.at ?? null
   }
